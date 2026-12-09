@@ -45,7 +45,7 @@ import net.runelite.client.util.ImageUtil;
 @Slf4j
 @PluginDescriptor(
 	name = "Monster Log",
-	internalName = "monster_log",
+	internalName = "monster-log",
 	description = "Checklist of every monster and NPC in the game - turns green as you kill each one",
 	tags = {"kill", "count", "collection", "log", "npc", "monster", "boss", "bestiary"}
 )
