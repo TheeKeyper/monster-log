@@ -1,8 +1,8 @@
 # Monster Log (RuneLite plugin)
 
-A collection-log-style checklist of every monster and NPC in OSRS. Everything
-starts red; when you kill one it turns green and shows a kill count. NPCs you
-can't kill (shopkeepers, quest NPCs) are marked green by hand.
+A collection-log-style checklist of every killable monster in OSRS. Everything
+starts red; when you kill one it turns green and shows a kill count. Things you
+can't kill (shopkeepers, quest NPCs) aren't on the list.
 
 ## Where the list comes from
 Two sources, merged into one saved list (nothing is ever removed by a
