@@ -60,7 +60,6 @@ public class MonsterListService
 	// Page lookups are limited so one check can't turn into a flood of requests.
 	private static final int PAGES_PER_REQUEST = 50;
 	private static final int MAX_NEW_NAMES_PER_CHECK = 500;
-	private static final long PAUSE_BETWEEN_REQUESTS_MILLIS = 150;
 
 	private static final Pattern HITPOINTS = Pattern.compile("\\|\\s*hitpoints\\d*\\s*=([^|\\n]*)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern INFINITY = Pattern.compile("\u221e|&infin;|&#8734;|\\binfinit(?:y|e)\\b", Pattern.CASE_INSENSITIVE);
@@ -309,19 +308,6 @@ public class MonsterListService
 		for (int i = 0; i < titles.size(); i += PAGES_PER_REQUEST)
 		{
 			List<String> batch = titles.subList(i, Math.min(i + PAGES_PER_REQUEST, titles.size()));
-
-			if (i > 0)
-			{
-				try
-				{
-					Thread.sleep(PAUSE_BETWEEN_REQUESTS_MILLIS);
-				}
-				catch (InterruptedException e)
-				{
-					Thread.currentThread().interrupt();
-					throw new IOException("Interrupted while checking the wiki", e);
-				}
-			}
 
 			HttpUrl url = HttpUrl.parse(API_BASE).newBuilder()
 				.addQueryParameter("action", "query")
