@@ -1,0 +1,5 @@
+{
+ "_help": "Your say over the list. Put exact monster/NPC names in the two lists below. 'include' keeps a name even if the wiki shows no hitpoints (e.g. a chinchompa). 'exclude' always leaves a name off. Exclude wins if a name is in both.",
+ "include": ["Tempoross", "Wintertodt"],
+ "exclude": []
+}
