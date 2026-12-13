@@ -43,16 +43,7 @@ public class MonsterLogOverlay extends Overlay
 	{
 		if (queue.size() < MAX_QUEUED)
 		{
-			queue.add(new Banner(name, -1, null));
-		}
-	}
-
-	/** Queues a new-rank banner. "onShow" runs when it appears on screen (used to play the sound). */
-	void showRank(int rank, Runnable onShow)
-	{
-		if (queue.size() < MAX_QUEUED)
-		{
-			queue.add(new Banner(Rank.NAMES[Rank.clamp(rank)], Rank.clamp(rank), onShow));
+			queue.add(new Banner(name));
 		}
 	}
 
@@ -82,10 +73,6 @@ public class MonsterLogOverlay extends Overlay
 				return null;
 			}
 
-			if (current.onShow != null)
-			{
-				current.onShow.run();
-			}
 		}
 
 		long elapsed = now - currentStart;
@@ -101,29 +88,18 @@ public class MonsterLogOverlay extends Overlay
 			alpha = Math.max(0f, remaining / (float) FADE_OUT_MILLIS);
 		}
 
-		if (current.rank >= 0)
-		{
-			return BannerPainter.paint(g, current.name,
-				FontManager.getRunescapeBoldFont(), FontManager.getRunescapeFont(), alpha,
-				Rank.image(current.rank, false), "New Rank:");
-		}
-
 		return BannerPainter.paint(g, current.name,
 			FontManager.getRunescapeBoldFont(), FontManager.getRunescapeFont(), alpha);
 	}
 
-	/** One banner waiting to be shown: a new monster (rank is -1) or a new rank. */
+	/** One banner waiting to be shown. */
 	private static final class Banner
 	{
 		final String name;
-		final int rank;
-		final Runnable onShow;
 
-		Banner(String name, int rank, Runnable onShow)
+		Banner(String name)
 		{
 			this.name = name;
-			this.rank = rank;
-			this.onShow = onShow;
 		}
 	}
 }

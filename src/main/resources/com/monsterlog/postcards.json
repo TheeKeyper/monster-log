@@ -1,0 +1,24 @@
+[
+	{
+		"id": "welcome",
+		"title": "Welcome to my log",
+		"date": "2026-12-12",
+		"heading": "Dear mortal,",
+		"message": [
+			"It seems fate keeps respawning you from the dead. A little annoying, but it could be of use to me. Plus, I am making a 'killing' from you buying your items back.",
+			"Please complete this Monster Log by killing one of each monster and NPC in the game. You may be able to earn some of your gp back, and I'll make sure you keep respawning."
+		],
+		"sign": "- Death"
+	},
+	{
+		"id": "lost-card-collection",
+		"title": "My lost card collection",
+		"date": "2026-12-12",
+		"heading": "Dear mortal,",
+		"message": [
+			"It seems I misplaced my card collection when visiting Tutorial Island. I know you were there at one point. Let me know if you happened to find it.",
+			"I got a giant rat card when visiting. Then, I paid a fair bit of gp to get it graded."
+		],
+		"sign": "- Death"
+	}
+]

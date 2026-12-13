@@ -67,7 +67,7 @@ public class MonsterListService
 	private static final Pattern COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
 
 	// Wiki etiquette: identify the client making requests.
-	private static final String USER_AGENT =
+	static final String USER_AGENT =
 		"MonsterLog-RuneLite-Plugin/1.0 (+https://github.com/TheeKeyper/monster-log)";
 
 	private final OkHttpClient okHttpClient;

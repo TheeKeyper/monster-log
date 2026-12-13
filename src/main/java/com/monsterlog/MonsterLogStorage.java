@@ -20,7 +20,9 @@ import net.runelite.client.util.Filepath;
 /**
  * Saves each OSRS account's log in RuneLite's per-account settings (so it
  * follows RuneLite's profile sync), plus a safety copy on disk that is
- * rewritten after every change. If the settings are ever empty or damaged,
+ * rewritten after every change. If the settings are ever empty, damaged or
+ * older than that copy (RuneLite can lose its last few minutes of settings if
+ * it is closed suddenly, for example by a crash or IntelliJ's Stop button),
  * the log is restored from that copy.
  */
 @Slf4j
@@ -33,11 +35,29 @@ public class MonsterLogStorage
 	private static final String KEY_CUSTOM = "custom";
 	private static final String KEY_DONE_AT = "doneAt";
 	private static final String KEY_RANK = "rank";
+	private static final String KEY_POINTED = "pointed";
+	private static final String KEY_CARDS = "cards";
+	private static final String KEY_LAST_EXCHANGE = "lastExchange";
+	private static final String KEY_EXCHANGES_TODAY = "exchangesToday";
+	private static final String KEY_CARDS_TRADED = "cardsTraded";
+	private static final String KEY_GRADED = "gradedCards";
+	private static final String KEY_FREE_CARDS = "freeCards";
+	private static final String KEY_STARTER_GIVEN = "starterCardsGiven";
+	private static final String KEY_RANDOM_STARTER_GIVEN = "randomStarterCardsGiven";
+	// When the log was last saved, to compare with the safety copy on disk.
+	private static final String KEY_SAVED_AT = "savedAt";
+	// Which of Death's postcards have been read. Shared by every account, since it's the player who reads them.
+	private static final String KEY_POSTCARDS_READ = "postcardsRead";
+	// The day each postcard first arrived (as a day number), so its date stays the same.
+	private static final String KEY_POSTCARDS_RECEIVED = "postcardsReceived";
 
 	private static final Type KILLS_TYPE = new TypeToken<Map<String, Integer>>()
 	{
 	}.getType();
 	private static final Type TIMES_TYPE = new TypeToken<Map<String, Long>>()
+	{
+	}.getType();
+	private static final Type GRADED_TYPE = new TypeToken<Map<String, CardBook.Graded>>()
 	{
 	}.getType();
 	private static final Type SET_TYPE = new TypeToken<Set<String>>()
@@ -132,7 +152,7 @@ public class MonsterLogStorage
 			}
 		}
 
-		// The highest trophy rank. A missing or unreadable value just means the starting rank.
+		// The hidden progress level. A missing or unreadable value just means the starting level.
 		String rankText = get(KEY_RANK);
 
 		if (rankText != null)
@@ -147,20 +167,126 @@ public class MonsterLogStorage
 			}
 		}
 
+		// Card points, cards and the last exchange day. Missing just means none yet.
+		String lastExchangeText = get(KEY_LAST_EXCHANGE);
+
+		if (lastExchangeText != null)
+		{
+			try
+			{
+				data.lastExchangeDay = Math.max(0, Long.parseLong(lastExchangeText.trim()));
+			}
+			catch (NumberFormatException e)
+			{
+				stash(KEY_LAST_EXCHANGE, lastExchangeText);
+			}
+		}
+
+		// Logs saved before there were several a day only know that one exchange was used on the last day.
+		data.exchangesToday = data.lastExchangeDay > 0 ? 1 : 0;
+		String usedText = get(KEY_EXCHANGES_TODAY);
+
+		if (usedText != null)
+		{
+			try
+			{
+				data.exchangesToday = Math.max(0, Math.min(CardBook.EXCHANGES_PER_DAY, Integer.parseInt(usedText.trim())));
+			}
+			catch (NumberFormatException e)
+			{
+				stash(KEY_EXCHANGES_TODAY, usedText);
+			}
+		}
+
+		String tradedText = get(KEY_CARDS_TRADED);
+
+		if (tradedText != null)
+		{
+			try
+			{
+				data.cardsTraded = Math.max(0, Integer.parseInt(tradedText.trim()));
+			}
+			catch (NumberFormatException e)
+			{
+				stash(KEY_CARDS_TRADED, tradedText);
+			}
+		}
+
+		String freeText = get(KEY_FREE_CARDS);
+
+		if (freeText != null)
+		{
+			try
+			{
+				data.freeCards = Math.max(0, Integer.parseInt(freeText.trim()));
+			}
+			catch (NumberFormatException e)
+			{
+				stash(KEY_FREE_CARDS, freeText);
+			}
+		}
+
+		data.starterGiven = "true".equalsIgnoreCase(get(KEY_STARTER_GIVEN));
+		data.randomStarterGiven = "true".equalsIgnoreCase(get(KEY_RANDOM_STARTER_GIVEN));
+
+		// Graded cards. If they can't be read, the cards themselves still load.
+		String gradedJson = get(KEY_GRADED);
+
+		if (gradedJson != null)
+		{
+			try
+			{
+				Map<String, CardBook.Graded> loaded = gson.fromJson(gradedJson, GRADED_TYPE);
+
+				if (loaded != null)
+				{
+					for (Map.Entry<String, CardBook.Graded> entry : loaded.entrySet())
+					{
+						if (entry.getValue() != null)
+						{
+							data.graded.put(entry.getKey(), entry.getValue());
+						}
+					}
+				}
+			}
+			catch (JsonParseException e)
+			{
+				stash(KEY_GRADED, gradedJson);
+			}
+		}
+
+		damaged |= readSet(KEY_POINTED, get(KEY_POINTED), data.pointed);
+		damaged |= readSet(KEY_CARDS, get(KEY_CARDS), data.cards);
 		damaged |= readSet(KEY_HIDDEN, hiddenJson, data.hidden);
 		damaged |= readSet(KEY_CUSTOM, customJson, data.custom);
 
-		if (empty || damaged)
-		{
-			Filepath file = backupFile();
-			LogData backup = SafeFiles.readJson(gson, file, LogData.class);
+		long settingsSavedAt = 0;
+		String savedAtText = get(KEY_SAVED_AT);
 
-			if (backup != null)
+		if (savedAtText != null)
+		{
+			try
 			{
-				log.info("Monster Log: restoring from safety copy");
-				merge(data, backup);
-				save(data);
+				settingsSavedAt = Math.max(0, Long.parseLong(savedAtText.trim()));
 			}
+			catch (NumberFormatException e)
+			{
+				stash(KEY_SAVED_AT, savedAtText);
+			}
+		}
+
+		// The safety copy is written a few seconds after every change. If RuneLite was closed suddenly, its own
+		// settings can be minutes older than that copy, so the copy is checked every time, not only when the
+		// settings are empty or damaged. Merging never removes anything and the higher kill count wins.
+		Filepath file = backupFile();
+		LogData backup = file == null ? null : SafeFiles.readJson(gson, file, LogData.class);
+
+		if (backup != null && (empty || damaged || backup.savedAt > settingsSavedAt))
+		{
+			log.info("Monster Log: restoring from safety copy (settings saved at {}, copy saved at {})",
+				settingsSavedAt, backup.savedAt);
+			merge(data, backup);
+			save(data);
 		}
 
 		return data;
@@ -174,9 +300,21 @@ public class MonsterLogStorage
 			return;
 		}
 
+		// Stamped so the next load can tell whether the safety copy is newer than these settings.
+		data.savedAt = System.currentTimeMillis();
+		set(KEY_SAVED_AT, String.valueOf(data.savedAt));
 		set(KEY_KILLS, gson.toJson(data.kills));
 		set(KEY_DONE_AT, gson.toJson(data.doneAt));
 		set(KEY_RANK, String.valueOf(Rank.clamp(data.rank)));
+		set(KEY_POINTED, gson.toJson(data.pointed));
+		set(KEY_CARDS, gson.toJson(data.cards));
+		set(KEY_LAST_EXCHANGE, String.valueOf(Math.max(0, data.lastExchangeDay)));
+		set(KEY_EXCHANGES_TODAY, String.valueOf(Math.max(0, Math.min(CardBook.EXCHANGES_PER_DAY, data.exchangesToday))));
+		set(KEY_CARDS_TRADED, String.valueOf(Math.max(0, data.cardsTraded)));
+		set(KEY_GRADED, gson.toJson(data.graded));
+		set(KEY_FREE_CARDS, String.valueOf(Math.max(0, data.freeCards)));
+		set(KEY_STARTER_GIVEN, String.valueOf(data.starterGiven));
+		set(KEY_RANDOM_STARTER_GIVEN, String.valueOf(data.randomStarterGiven));
 		set(KEY_HIDDEN, gson.toJson(data.hidden));
 		set(KEY_CUSTOM, gson.toJson(data.custom));
 
@@ -271,8 +409,45 @@ public class MonsterLogStorage
 			}
 		}
 
-		// A trophy rank is never lost: the higher one wins.
+		// The hidden progress level is never lost: the higher one wins.
 		into.rank = Rank.clamp(Math.max(into.rank, from.rank));
+
+		// Card points and cards are never lost either: everything from both is kept.
+		if (from.pointed != null)
+		{
+			into.pointed.addAll(from.pointed);
+		}
+
+		if (from.cards != null)
+		{
+			into.cards.addAll(from.cards);
+		}
+
+		if (from.lastExchangeDay > into.lastExchangeDay)
+		{
+			into.exchangesToday = from.exchangesToday;
+		}
+		else if (from.lastExchangeDay == into.lastExchangeDay)
+		{
+			into.exchangesToday = Math.max(into.exchangesToday, from.exchangesToday);
+		}
+
+		into.lastExchangeDay = Math.max(into.lastExchangeDay, from.lastExchangeDay);
+		into.cardsTraded = Math.max(into.cardsTraded, from.cardsTraded);
+		into.freeCards = Math.max(into.freeCards, from.freeCards);
+		into.starterGiven = into.starterGiven || from.starterGiven;
+		into.randomStarterGiven = into.randomStarterGiven || from.randomStarterGiven;
+
+		if (from.graded != null)
+		{
+			for (Map.Entry<String, CardBook.Graded> entry : from.graded.entrySet())
+			{
+				if (entry.getValue() != null)
+				{
+					into.graded.putIfAbsent(entry.getKey(), entry.getValue());
+				}
+			}
+		}
 
 		// The earlier date wins.
 		if (from.doneAt != null)
@@ -352,6 +527,68 @@ public class MonsterLogStorage
 			log.warn("Monster Log: could not name a safety copy for this account", e);
 			return null;
 		}
+	}
+
+	/** The ids of the postcards already read. Not tied to an account. */
+	Set<String> loadPostcardsRead()
+	{
+		Set<String> read = new java.util.TreeSet<>();
+		String json = configManager.getConfiguration(GROUP, KEY_POSTCARDS_READ);
+
+		if (json != null)
+		{
+			try
+			{
+				Set<String> loaded = gson.fromJson(json, SET_TYPE);
+
+				if (loaded != null)
+				{
+					read.addAll(loaded);
+				}
+			}
+			catch (JsonParseException e)
+			{
+				log.warn("Monster Log: could not read which postcards were read", e);
+			}
+		}
+
+		return read;
+	}
+
+	/** The day each postcard first arrived, by id. Not tied to an account. */
+	Map<String, Long> loadPostcardsReceived()
+	{
+		Map<String, Long> received = new HashMap<>();
+		String json = configManager.getConfiguration(GROUP, KEY_POSTCARDS_RECEIVED);
+
+		if (json != null)
+		{
+			try
+			{
+				Map<String, Long> loaded = gson.fromJson(json, TIMES_TYPE);
+
+				if (loaded != null)
+				{
+					received.putAll(loaded);
+				}
+			}
+			catch (JsonParseException e)
+			{
+				log.warn("Monster Log: could not read when the postcards arrived", e);
+			}
+		}
+
+		return received;
+	}
+
+	void savePostcardsReceived(Map<String, Long> received)
+	{
+		configManager.setConfiguration(GROUP, KEY_POSTCARDS_RECEIVED, gson.toJson(received));
+	}
+
+	void savePostcardsRead(Set<String> read)
+	{
+		configManager.setConfiguration(GROUP, KEY_POSTCARDS_READ, gson.toJson(read));
 	}
 
 	private String get(String key)

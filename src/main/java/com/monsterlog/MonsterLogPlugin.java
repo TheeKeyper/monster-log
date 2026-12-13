@@ -46,7 +46,7 @@ import net.runelite.client.util.ImageUtil;
 @PluginDescriptor(
 	name = "Monster Log",
 	internalName = "monster-log",
-	description = "Checklist of every monster and NPC in the game - turns green as you kill each one",
+	description = "A collection log for killing every monster and NPC in the game.",
 	tags = {"kill", "count", "collection", "log", "npc", "monster", "boss", "bestiary"}
 )
 public class MonsterLogPlugin extends Plugin
@@ -81,6 +81,12 @@ public class MonsterLogPlugin extends Plugin
 	@Inject
 	private ScheduledExecutorService executor;
 
+	@Inject
+	private okhttp3.OkHttpClient okHttpClient;
+
+	@Inject
+	private com.google.gson.Gson gson;
+
 	// Everything below is only touched on the Swing thread once the plugin is running.
 
 	// Names from the starter list bundled with the plugin and from the wiki. Shared by all accounts, only ever grows.
@@ -91,10 +97,12 @@ public class MonsterLogPlugin extends Plugin
 
 	// When each monster first turned green (for the "20 most recent" sort).
 	private final Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-	// The highest trophy rank this account has reached. A rank is never lost.
+	// The highest hidden progress level this account has reached. It is never lost.
 	private int rankReached = 0;
-	// Set when the last refresh earned a new rank; only kills and hand-marked monsters announce it.
-	private int rankJustEarned = -1;
+	// Card points and cards for the current account.
+	private final CardBook cardBook = new CardBook();
+	private final java.util.Random random = new java.util.Random();
+	private CardArt cardArt;
 	private final Set<String> custom = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 	private final Set<String> hidden = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -112,6 +120,10 @@ public class MonsterLogPlugin extends Plugin
 	private MonsterLogPanel panel;
 	private NavigationButton navButton;
 
+	// Death's postcards (newest first) and the ids of the ones already read.
+	private final java.util.List<Postcard> postcards = new java.util.ArrayList<>();
+	private final Set<String> postcardsRead = new TreeSet<>();
+
 	@Provides
 	MonsterLogConfig provideConfig(ConfigManager configManager)
 	{
@@ -124,6 +136,7 @@ public class MonsterLogPlugin extends Plugin
 		Filepath dataDirectory = getPluginDirectory();
 		storage.init(dataDirectory);
 		monsterListService.init(dataDirectory);
+		cardArt = new CardArt(okHttpClient, gson, executor, config::downloadCardArt, dataDirectory);
 
 		knownNames.addAll(monsterListService.loadCached());
 
@@ -131,8 +144,14 @@ public class MonsterLogPlugin extends Plugin
 		// reaches existing players too. It only adds; removed entries stay removed.
 		knownNames.addAll(monsterListService.loadSnapshot());
 
+		postcards.clear();
+		postcards.addAll(Postcard.load(gson));
+		datePostcards();
+		postcardsRead.clear();
+		postcardsRead.addAll(storage.loadPostcardsRead());
+
 		panel = new MonsterLogPanel(this);
-		panel.setRankVisible(config.showRankTrophy());
+		panel.setNotesUnread(unreadPostcards());
 
 		BufferedImage icon = ImageUtil.loadImageResource(getClass(), "monsterlog_icon.png");
 
@@ -269,17 +288,6 @@ public class MonsterLogPlugin extends Plugin
 			playNewEntrySound();
 		}
 
-		if ("showRankTrophy".equals(key))
-		{
-			SwingUtilities.invokeLater(() ->
-			{
-				if (panel != null)
-				{
-					panel.setRankVisible(config.showRankTrophy());
-				}
-			});
-		}
-
 		if ("downloadList".equals(key))
 		{
 			SwingUtilities.invokeLater(() -> refreshMasterList(false));
@@ -301,6 +309,7 @@ public class MonsterLogPlugin extends Plugin
 		custom.clear();
 		hidden.clear();
 		rankReached = 0;
+		cardBook.clear();
 
 		loggedIn = storage.hasAccount();
 
@@ -312,9 +321,16 @@ public class MonsterLogPlugin extends Plugin
 			custom.addAll(data.custom);
 			hidden.addAll(data.hidden);
 			rankReached = data.rank;
+			cardBook.load(data.pointed, data.cards, data.lastExchangeDay, data.exchangesToday, data.cardsTraded, data.graded,
+				data.freeCards, data.starterGiven, data.randomStarterGiven);
 		}
 
 		rebuildMaster();
+
+		if (loggedIn)
+		{
+			giveStarterCards();
+		}
 
 		if (panel != null)
 		{
@@ -387,8 +403,6 @@ public class MonsterLogPlugin extends Plugin
 		String name = canonical(rawName);
 		boolean isNewEntry = !killCounts.containsKey(name);
 		killCounts.merge(name, 1, Integer::sum);
-		rankJustEarned = -1;
-
 		if (isNewEntry)
 		{
 			doneAt.put(name, System.currentTimeMillis());
@@ -435,7 +449,6 @@ public class MonsterLogPlugin extends Plugin
 				.build()));
 		}
 
-		announceRankUp();
 	}
 
 	// ---- Manual edits (called from the panel on the Swing thread) ----
@@ -508,8 +521,6 @@ public class MonsterLogPlugin extends Plugin
 			doneAt.remove(name);
 		}
 
-		rankJustEarned = -1;
-
 		// Turned from red to green by hand: the normal banner and sound, like a new kill.
 		if (!wasGreen && nowGreen)
 		{
@@ -526,12 +537,6 @@ public class MonsterLogPlugin extends Plugin
 
 		persist();
 		refreshPanel();
-
-		// A rank earned by marking a monster done gets the same banner as one earned by a kill.
-		if (!wasGreen && nowGreen)
-		{
-			announceRankUp();
-		}
 	}
 
 	/** Writes the current account's log to a file the player chose. */
@@ -561,6 +566,8 @@ public class MonsterLogPlugin extends Plugin
 		hidden.clear();
 		hidden.addAll(merged.hidden);
 		rankReached = merged.rank;
+		cardBook.load(merged.pointed, merged.cards, merged.lastExchangeDay, merged.exchangesToday, merged.cardsTraded, merged.graded,
+			merged.freeCards, merged.starterGiven, merged.randomStarterGiven);
 
 		rebuildMaster();
 		persist();
@@ -676,7 +683,7 @@ public class MonsterLogPlugin extends Plugin
 			}
 		}
 
-		// A monster you have kills for is a trophy: it stays on the list even
+		// A monster you have kills for stays on the list even
 		// if a later update leaves it off (for example, the game removed it).
 		for (String name : killCounts.keySet())
 		{
@@ -698,6 +705,52 @@ public class MonsterLogPlugin extends Plugin
 	{
 		LogData out = new LogData();
 		out.rank = Rank.clamp(in.rank);
+		out.lastExchangeDay = Math.max(0, in.lastExchangeDay);
+		out.exchangesToday = Math.max(0, Math.min(CardBook.EXCHANGES_PER_DAY, in.exchangesToday));
+		out.cardsTraded = Math.max(0, in.cardsTraded);
+		out.freeCards = Math.max(0, Math.min(CardBook.MAX_FREE_CARDS, in.freeCards));
+		out.starterGiven = in.starterGiven;
+		out.randomStarterGiven = in.randomStarterGiven;
+
+		if (in.graded != null)
+		{
+			for (Map.Entry<String, CardBook.Graded> entry : in.graded.entrySet())
+			{
+				String clean = NameUtil.normalize(entry.getKey());
+				CardBook.Graded g = entry.getValue();
+
+				if (!clean.isEmpty() && g != null && g.year >= 2000 && g.year <= 2200 && g.number >= 1)
+				{
+					out.graded.put(clean, g);
+				}
+			}
+		}
+
+		if (in.pointed != null)
+		{
+			for (String name : in.pointed)
+			{
+				String clean = NameUtil.normalize(name);
+
+				if (!clean.isEmpty())
+				{
+					out.pointed.add(clean);
+				}
+			}
+		}
+
+		if (in.cards != null)
+		{
+			for (String name : in.cards)
+			{
+				String clean = NameUtil.normalize(name);
+
+				if (!clean.isEmpty())
+				{
+					out.cards.add(clean);
+				}
+			}
+		}
 
 		if (in.doneAt != null)
 		{
@@ -759,6 +812,15 @@ public class MonsterLogPlugin extends Plugin
 		LogData data = new LogData();
 		data.kills.putAll(killCounts);
 		data.rank = rankReached;
+		data.pointed.addAll(cardBook.pointed);
+		data.cards.addAll(cardBook.cards);
+		data.lastExchangeDay = cardBook.lastExchangeDay;
+		data.exchangesToday = cardBook.exchangesToday;
+		data.cardsTraded = cardBook.cardsTraded;
+		data.graded.putAll(cardBook.graded);
+		data.freeCards = cardBook.freeCards;
+		data.starterGiven = cardBook.starterGiven;
+		data.randomStarterGiven = cardBook.randomStarterGiven;
 
 		// Only keep dates for monsters that are still green.
 		for (Map.Entry<String, Long> entry : doneAt.entrySet())
@@ -785,25 +847,368 @@ public class MonsterLogPlugin extends Plugin
 	private void refreshPanel()
 	{
 		updateRank();
+		awardCardPoints();
 
 		if (panel != null)
 		{
+			panel.refreshCards();
 			panel.rebuild(masterList, killCounts, doneAt);
-			panel.setRank(rankReached, killCounts.size(), listSize());
+			panel.setProgress(killCounts.size(), listSize());
 		}
 	}
 
-	/** Sends the rank back to Cabbage, then gives the rank the current progress earns. Called from the Trophy case. */
-	public void resetRank()
+	// ---- Cards ----
+
+	/** Gives a point to each green logged monster on the official list that hasn't earned one yet. */
+	private void awardCardPoints()
 	{
-		if (!loggedIn)
+		if (loggedIn && cardBook.awardPoints(killCounts.keySet(), knownNames::contains) > 0)
+		{
+			persist();
+		}
+	}
+
+	/** Card points left to spend. */
+	public int cardPoints()
+	{
+		return cardBook.points();
+	}
+
+	/** Points earned so far, one per monster (spent or not). */
+	public int cardPointsEarned()
+	{
+		return cardBook.pointed.size();
+	}
+
+	/** The grade of a card you own (year drawn and collector number), or null if it is not graded. */
+	public CardBook.Graded cardGrade(String name)
+	{
+		return name == null ? null : cardBook.graded.get(name);
+	}
+
+	/** A card's collector number: its place in the A to Z list of monsters. */
+	private int collectorNumber(String name)
+	{
+		int number = 1;
+
+		for (String known : knownNames)
+		{
+			if (String.CASE_INSENSITIVE_ORDER.compare(known, name) < 0)
+			{
+				number++;
+			}
+		}
+
+		return number;
+	}
+
+	/**
+	 * The first time an account is loaded it is given the starter cards: a graded Giant rat, a Goblin and three
+	 * random cards from the whole list (each with the usual 10% chance to come graded).
+	 */
+	private void giveStarterCards()
+	{
+		if (cardBook.starterGiven && cardBook.randomStarterGiven)
 		{
 			return;
 		}
 
-		rankReached = 0;
+		java.util.List<String> given = cardBook.giveStarterCards();
+
+		String graded = CardBook.STARTER_CARDS[0];
+
+		if (given.contains(graded))
+		{
+			cardBook.graded.put(graded, new CardBook.Graded(java.time.LocalDate.now().getYear(), collectorNumber(graded)));
+		}
+
+		// Random ones come from every monster on the list, even with "green logged monsters only" on,
+		// since a new player has none logged yet.
+		for (String card : cardBook.giveRandomStarterCards(knownNames, random))
+		{
+			maybeGrade(card);
+		}
+
+		// Saved straight away, so the flag sticks even if nothing else changes this session.
 		persist();
-		refreshPanel();
+	}
+
+	/** Gives a freshly drawn card its 10% chance of being graded. */
+	private void maybeGrade(String card)
+	{
+		if (card != null && cardBook.rollsGraded(random))
+		{
+			cardBook.graded.put(card, new CardBook.Graded(java.time.LocalDate.now().getYear(), collectorNumber(card)));
+		}
+	}
+
+	/** How many cards you have traded in, ever. */
+	public int cardsTraded()
+	{
+		return cardBook.cardsTraded;
+	}
+
+	/** How many cards you own. */
+	public int cardCount()
+	{
+		return cardBook.cards.size();
+	}
+
+	/** The cards you own, A to Z. */
+	public java.util.List<String> cardNames()
+	{
+		return new java.util.ArrayList<>(cardBook.cards);
+	}
+
+	/** How many different cards exist: one for every monster in the game as far as the plugin knows. */
+	public int cardDesigns()
+	{
+		return knownNames.size();
+	}
+
+	/**
+	 * The most cards anyone can ever own, which sets how many pages the card book has: one card is
+	 * earned per 5 monsters on the list. It grows as monsters are added to the game.
+	 */
+	/**
+	 * Dates each postcard with the day this player first got it: the install day for the ones that came with the
+	 * plugin, the update day for later ones. The day is saved, so it never changes. Newest first afterwards.
+	 */
+	private void datePostcards()
+	{
+		Map<String, Long> received = storage.loadPostcardsReceived();
+		long today = java.time.LocalDate.now().toEpochDay();
+		boolean changed = false;
+
+		for (Postcard card : postcards)
+		{
+			Long day = received.get(card.id);
+
+			if (day == null)
+			{
+				day = today;
+				received.put(card.id, day);
+				changed = true;
+			}
+
+			card.received = java.time.LocalDate.ofEpochDay(day);
+		}
+
+		if (changed)
+		{
+			storage.savePostcardsReceived(received);
+		}
+
+		// Postcards that arrived the same day stay in the order they were written (newest first).
+		postcards.sort((a, b) -> b.sentDay().compareTo(a.sentDay()));
+	}
+
+	/** Death's postcards, newest first. */
+	public java.util.List<Postcard> postcards()
+	{
+		return java.util.Collections.unmodifiableList(postcards);
+	}
+
+	public boolean isPostcardRead(Postcard card)
+	{
+		return postcardsRead.contains(card.id);
+	}
+
+	/** How many postcards haven't been read yet. */
+	public int unreadPostcards()
+	{
+		int unread = 0;
+
+		for (Postcard card : postcards)
+		{
+			if (!postcardsRead.contains(card.id))
+			{
+				unread++;
+			}
+		}
+
+		return unread;
+	}
+
+	/** Marks a postcard as read once it has been shown, and updates the count on the panel's button. */
+	public void markPostcardRead(Postcard card)
+	{
+		if (card != null && postcardsRead.add(card.id))
+		{
+			storage.savePostcardsRead(postcardsRead);
+
+			if (panel != null)
+			{
+				panel.setNotesUnread(unreadPostcards());
+			}
+		}
+	}
+
+	public int cardTotal()
+	{
+		// One card per 5 monsters, plus the free starter cards (they don't use points).
+		return knownNames.size() / CardBook.POINTS_PER_CARD + cardBook.freeCards;
+	}
+
+	/** Kills logged for a card's monster (0 if none). */
+	public int cardKills(String name)
+	{
+		Integer kills = killCounts.get(name);
+		return kills == null ? 0 : kills;
+	}
+
+	/** Rolling needs a real list, so a missing or broken one can't hand out cards by mistake. */
+	private boolean listIsUsable()
+	{
+		return knownNames.size() >= Rank.MIN_LIST_FOR_RANKS;
+	}
+
+	/** The monsters a card can be drawn for: everyone on the list, or only the green logged ones if that setting is on. */
+	private java.util.Collection<String> cardPool()
+	{
+		if (!config.drawGreenOnly())
+		{
+			return knownNames;
+		}
+
+		java.util.List<String> green = new java.util.ArrayList<>();
+
+		for (String name : knownNames)
+		{
+			if (killCounts.containsKey(name))
+			{
+				green.add(name);
+			}
+		}
+
+		return green;
+	}
+
+	/** Whether the "green logged monsters only" setting is on. */
+	public boolean drawGreenOnly()
+	{
+		return config.drawGreenOnly();
+	}
+
+	/** True when there is nothing left to draw: every monster in the pool already has a card. */
+	public boolean cardPoolEmpty()
+	{
+		return loggedIn && listIsUsable() && cardBook.pool(cardPool(), null).isEmpty();
+	}
+
+	public boolean canRollCard()
+	{
+		return loggedIn && listIsUsable() && cardBook.canRoll(cardPool());
+	}
+
+	/** Spends 5 points on a random card you don't own. Returns its name, or null if you can't roll. */
+	public String rollCard()
+	{
+		if (!canRollCard())
+		{
+			return null;
+		}
+
+		String card = cardBook.roll(cardPool(), random);
+		maybeGrade(card);
+
+		if (card != null)
+		{
+			persist();
+			announceCard(card);
+			refreshCards();
+		}
+
+		return card;
+	}
+
+	/** Whether today's exchange is still free. */
+	public CardBook.ExchangeStatus cardExchangeStatus()
+	{
+		if (!loggedIn || !listIsUsable())
+		{
+			return CardBook.ExchangeStatus.NOTHING_TO_ROLL;
+		}
+
+		return cardBook.exchangeAvailable(java.time.LocalDate.now().toEpochDay());
+	}
+
+	/** Exchanges still free today (5 a day). */
+	public int cardExchangesLeft()
+	{
+		return cardBook.exchangesLeft(java.time.LocalDate.now().toEpochDay());
+	}
+
+	/** Gives up one card (you pick it) and rolls a different new one. Up to 5 a day. */
+	public CardBook.ExchangeResult exchangeCard(String give)
+	{
+		if (!loggedIn || !listIsUsable())
+		{
+			return new CardBook.ExchangeResult(CardBook.ExchangeStatus.NOTHING_TO_ROLL, null);
+		}
+
+		CardBook.ExchangeResult result = cardBook.exchange(give, cardPool(), random, java.time.LocalDate.now().toEpochDay());
+
+		if (result.status == CardBook.ExchangeStatus.OK)
+		{
+			maybeGrade(result.newCard);
+			persist();
+			announceCard(result.newCard);
+			refreshCards();
+		}
+
+		return result;
+	}
+
+	/** The card's picture if it's ready; otherwise null while it loads (onReady runs when it arrives). */
+	public BufferedImage cardPicture(String name, Runnable onReady)
+	{
+		return cardArt == null ? null : cardArt.get(name, onReady);
+	}
+
+	/** Whether card pictures and facts are allowed to download. */
+	public boolean cardArtEnabled()
+	{
+		return config.downloadCardArt();
+	}
+
+	/** Whether the card draw animation is on. */
+	public boolean rollAnimationEnabled()
+	{
+		return config.rollAnimation();
+	}
+
+	/** The facts on a card (combat level, hitpoints, max hit, examine), or null while they load. */
+	public CardArt.Info cardInfo(String name)
+	{
+		return cardArt == null ? null : cardArt.info(name);
+	}
+
+	private void announceCard(String name)
+	{
+		if (!config.announceCard())
+		{
+			return;
+		}
+
+		String message = new ChatMessageBuilder()
+			.append("Monster Log: new card - ")
+			.append(name)
+			.append(cardBook.graded.containsKey(name) ? " (graded GEM MT 10!)" : "")
+			.build();
+
+		clientThread.invokeLater(() -> chatMessageManager.queue(QueuedMessage.builder()
+			.type(ChatMessageType.CONSOLE)
+			.runeLiteFormattedMessage(message)
+			.build()));
+	}
+
+	private void refreshCards()
+	{
+		if (panel != null)
+		{
+			panel.refreshCards();
+		}
 	}
 
 	/** How many monsters are on the list, counting kills that aren't on it (new content). */
@@ -822,7 +1227,7 @@ public class MonsterLogPlugin extends Plugin
 		return total;
 	}
 
-	/** Earns any new trophy rank. The saved rank only ever goes up, even if the list grows or you remove entries. */
+	/** Keeps the saved progress level (it only ever goes up). It is no longer shown anywhere. */
 	private void updateRank()
 	{
 		if (!loggedIn)
@@ -842,46 +1247,7 @@ public class MonsterLogPlugin extends Plugin
 		if (earned > rankReached)
 		{
 			rankReached = earned;
-			rankJustEarned = earned;
 			persist();
-		}
-	}
-
-	/** Banner, sound and chat message for a rank earned by the last kill. Call after the monster's own banner. */
-	private void announceRankUp()
-	{
-		int rank = rankJustEarned;
-		rankJustEarned = -1;
-
-		if (rank < 0)
-		{
-			return;
-		}
-
-		String name = Rank.NAMES[rank];
-
-		if (config.showRankBanner())
-		{
-			overlay.showRank(rank, () ->
-			{
-				if (config.playSound())
-				{
-					playNewEntrySound();
-				}
-			});
-		}
-
-		if (config.announceRank())
-		{
-			String message = new ChatMessageBuilder()
-				.append("Monster Log: new rank earned - ")
-				.append(name)
-				.build();
-
-			clientThread.invokeLater(() -> chatMessageManager.queue(QueuedMessage.builder()
-				.type(ChatMessageType.CONSOLE)
-				.runeLiteFormattedMessage(message)
-				.build()));
 		}
 	}
 }

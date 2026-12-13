@@ -8,7 +8,6 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Window;
-import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,44 +15,40 @@ import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
-import javax.swing.ImageIcon;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
-import net.runelite.client.ui.ColorScheme;
 
 /**
- * A separate window opened from the book icon: how much of the list is done, your rank,
+ * A separate window opened from the book icon: how much of the list is done,
  * the done / to do / total kills numbers, and your 10 highest kill counts. Doesn't block the game.
  */
 final class OverviewWindow extends JDialog
 {
-	private static final Color GOLD = new Color(226, 180, 60);
 	private static final Color DONE = new Color(120, 220, 120);
 	private static final Color TODO = new Color(220, 100, 100);
 	private static final Color LINE = new Color(70, 70, 70);
 	private static final int TOP = 10;
 
-	private final JLabel percentLabel = label("", 44f, Font.BOLD, Color.WHITE);
-	private final JLabel countLabel = label("", 28f, Font.BOLD, Color.WHITE);
+	private final JLabel percentLabel = label("", 48f, Font.BOLD, Color.WHITE);
+	private final JLabel countLabel = label("", 32f, Font.BOLD, Color.WHITE);
 	private final Bar bar = new Bar();
-	private final RankImage rankImage = new RankImage();
-	private final JLabel rankName = label("", 18f, Font.BOLD, Color.WHITE);
-	private final JLabel nextLabel = label("", 15f, Font.PLAIN, GOLD);
-	private final JLabel doneNumber = label("", 24f, Font.BOLD, DONE);
-	private final JLabel todoNumber = label("", 24f, Font.BOLD, TODO);
-	private final JLabel killsNumber = label("", 24f, Font.BOLD, Color.WHITE);
+	private final JLabel doneNumber = label("", 32f, Font.BOLD, DONE);
+	private final JLabel todoNumber = label("", 32f, Font.BOLD, TODO);
+	private final JLabel killsNumber = label("", 32f, Font.BOLD, Color.WHITE);
+	private final JLabel pointsNumber = label("", 32f, Font.BOLD, new Color(226, 180, 60));
+	private final JLabel cardsNumber = label("", 32f, Font.BOLD, Color.WHITE);
+	private final JLabel tradedNumber = label("", 32f, Font.BOLD, Color.WHITE);
 	private final JPanel topRows = new JPanel();
 
 	OverviewWindow(Window owner)
 	{
-		super(owner, "Monster Log overview", ModalityType.MODELESS);
+		super(owner, "Death's Monster Log overview", ModalityType.MODELESS);
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
-		JPanel content = new JPanel();
+		JPanel content = new OsrsStyle.StonePanel(null);
 		content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-		content.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		content.setBorder(BorderFactory.createEmptyBorder(14, 16, 16, 16));
 
 		content.add(header());
@@ -61,6 +56,8 @@ final class OverviewWindow extends JDialog
 		content.add(progressCard());
 		content.add(Box.createVerticalStrut(8));
 		content.add(numbersRow());
+		content.add(Box.createVerticalStrut(8));
+		content.add(cardsRow());
 		content.add(Box.createVerticalStrut(8));
 		content.add(topCard());
 
@@ -80,8 +77,8 @@ final class OverviewWindow extends JDialog
 
 	private static JPanel card(JPanel inner)
 	{
-		inner.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		inner.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+		inner.setBackground(OsrsStyle.WELL);
+		inner.setBorder(BorderFactory.createCompoundBorder(OsrsStyle.sunken(), BorderFactory.createEmptyBorder(11, 11, 11, 11)));
 		inner.setAlignmentX(LEFT_ALIGNMENT);
 		return inner;
 	}
@@ -97,13 +94,13 @@ final class OverviewWindow extends JDialog
 
 		if (url != null)
 		{
-			logo.setIcon(new ImageIcon(url));
+			logo.setIcon(MonsterLogPanel.scaledIcon(url, 40, 50));
 		}
 
 		JPanel words = new JPanel(new BorderLayout());
 		words.setOpaque(false);
-		words.add(label("Monster Log", 26f, Font.BOLD, Color.WHITE), BorderLayout.CENTER);
-		words.add(label("Overview", 16f, Font.PLAIN, ColorScheme.LIGHT_GRAY_COLOR), BorderLayout.SOUTH);
+		words.add(label("Death's Monster Log", 32f, Font.BOLD, OsrsStyle.ORANGE), BorderLayout.CENTER);
+		words.add(label("Overview", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.SOUTH);
 
 		row.add(logo, BorderLayout.WEST);
 		row.add(words, BorderLayout.CENTER);
@@ -117,35 +114,15 @@ final class OverviewWindow extends JDialog
 
 		JPanel big = new JPanel(new BorderLayout());
 		big.setOpaque(false);
-		big.add(label("Monsters done", 15f, Font.PLAIN, ColorScheme.LIGHT_GRAY_COLOR), BorderLayout.NORTH);
+		big.add(label("Monsters done", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.NORTH);
 		big.add(percentLabel, BorderLayout.WEST);
 		JPanel countWrap = new JPanel(new BorderLayout());
 		countWrap.setOpaque(false);
 		countWrap.add(countLabel, BorderLayout.SOUTH);
 		big.add(countWrap, BorderLayout.EAST);
 
-		JPanel rank = new JPanel(new BorderLayout(10, 0));
-		rank.setOpaque(false);
-		rank.setBorder(BorderFactory.createCompoundBorder(
-			BorderFactory.createMatteBorder(1, 0, 0, 0, LINE),
-			BorderFactory.createEmptyBorder(10, 0, 0, 0)));
-		JPanel rankText = new JPanel();
-		rankText.setLayout(new BoxLayout(rankText, BoxLayout.Y_AXIS));
-		rankText.setOpaque(false);
-		JLabel currentRank = label("Current rank", 14f, Font.PLAIN, ColorScheme.LIGHT_GRAY_COLOR);
-		currentRank.setAlignmentX(LEFT_ALIGNMENT);
-		rankName.setAlignmentX(LEFT_ALIGNMENT);
-		nextLabel.setAlignmentX(LEFT_ALIGNMENT);
-		rankText.add(currentRank);
-		rankText.add(rankName);
-		rankText.add(Box.createVerticalStrut(5));
-		rankText.add(nextLabel);
-		rank.add(rankImage, BorderLayout.WEST);
-		rank.add(rankText, BorderLayout.CENTER);
-
 		inner.add(big, BorderLayout.NORTH);
 		inner.add(bar, BorderLayout.CENTER);
-		inner.add(rank, BorderLayout.SOUTH);
 				return card(inner);
 	}
 
@@ -161,16 +138,28 @@ final class OverviewWindow extends JDialog
 		return row;
 	}
 
+	private JPanel cardsRow()
+	{
+		JPanel row = new JPanel(new java.awt.GridLayout(1, 3, 8, 0));
+		row.setOpaque(false);
+		row.setAlignmentX(LEFT_ALIGNMENT);
+		row.add(numberCard(pointsNumber, "Points earned"));
+		row.add(numberCard(cardsNumber, "Cards earned"));
+		row.add(numberCard(tradedNumber, "Cards traded"));
+		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 76));
+		return row;
+	}
+
 	private static JPanel numberCard(JLabel number, String caption)
 	{
 		JPanel p = new JPanel(new java.awt.GridLayout(0, 1, 0, 4));
 		number.setHorizontalAlignment(SwingConstants.CENTER);
-		JLabel c = label(caption, 15f, Font.PLAIN, ColorScheme.LIGHT_GRAY_COLOR);
+		JLabel c = label(caption, 16f, Font.PLAIN, OsrsStyle.TEXT);
 		c.setHorizontalAlignment(SwingConstants.CENTER);
 		p.add(number);
 		p.add(c);
-		p.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		p.setBorder(BorderFactory.createEmptyBorder(8, 4, 8, 4));
+		p.setBackground(OsrsStyle.WELL);
+		p.setBorder(BorderFactory.createCompoundBorder(OsrsStyle.sunken(), BorderFactory.createEmptyBorder(5, 1, 5, 1)));
 		return p;
 	}
 
@@ -185,29 +174,17 @@ final class OverviewWindow extends JDialog
 	}
 
 	/** Refreshes everything. Call on the Swing thread. */
-	void update(int rank, int done, int total, Map<String, Integer> killCounts)
+	void update(int done, int total, Map<String, Integer> killCounts, int pointsEarned, int cardsEarned, int cardsTraded)
 	{
 		NumberFormat nf = NumberFormat.getIntegerInstance();
-		rank = Rank.clamp(rank);
 		double fraction = total == 0 ? 0 : (double) done / total;
 
 		percentLabel.setText(String.format("%.1f%%", 100.0 * fraction));
 		countLabel.setText(nf.format(done) + " / " + nf.format(total));
 		bar.setFraction(fraction);
-		rankImage.setRank(rank);
-		rankName.setText(Rank.NAMES[rank]);
-
-		if (rank >= Rank.COUNT - 1)
-		{
-			nextLabel.setText("All trophies earned!");
-		}
-		else
-		{
-			int next = rank + 1;
-			int more = Math.max(0, Rank.monstersNeeded(next, total) - done);
-			nextLabel.setText("Next trophy: " + Rank.NAMES[next] + " at " + Rank.PERCENTS[next] + "% ("
-				+ nf.format(more) + " more monster" + (more == 1 ? "" : "s") + ")");
-		}
+		pointsNumber.setText(nf.format(pointsEarned));
+		cardsNumber.setText(nf.format(cardsEarned));
+		tradedNumber.setText(nf.format(cardsTraded));
 
 		long sum = 0;
 		List<Map.Entry<String, Integer>> entries = new ArrayList<>();
@@ -235,7 +212,7 @@ final class OverviewWindow extends JDialog
 
 		if (entries.isEmpty())
 		{
-			topRows.add(label("No kills yet.", 16f, Font.PLAIN, ColorScheme.LIGHT_GRAY_COLOR));
+			topRows.add(label("No kills yet.", 16f, Font.PLAIN, OsrsStyle.TEXT));
 		}
 
 		for (int i = 0; i < Math.min(TOP, entries.size()); i++)
@@ -248,7 +225,7 @@ final class OverviewWindow extends JDialog
 				i == 0 ? BorderFactory.createEmptyBorder() : BorderFactory.createMatteBorder(1, 0, 0, 0, LINE),
 				BorderFactory.createEmptyBorder(5, 0, 5, 0)));
 
-			JLabel place = label(String.valueOf(i + 1), 16f, Font.BOLD, ColorScheme.LIGHT_GRAY_COLOR);
+			JLabel place = label(String.valueOf(i + 1), 16f, Font.BOLD, OsrsStyle.TEXT);
 			place.setPreferredSize(new Dimension(26, 20));
 			JPanel left = new JPanel(new BorderLayout(6, 0));
 			left.setOpaque(false);
@@ -256,8 +233,8 @@ final class OverviewWindow extends JDialog
 			left.add(label(e.getKey(), 16f, Font.PLAIN, DONE), BorderLayout.CENTER);
 
 			row.add(left, BorderLayout.CENTER);
-			row.add(label(nf.format(kills) + (kills == 1 ? " kill" : " kills"), 15f, Font.PLAIN,
-				ColorScheme.LIGHT_GRAY_COLOR), BorderLayout.EAST);
+			row.add(label(nf.format(kills) + (kills == 1 ? " kill" : " kills"), 16f, Font.PLAIN,
+				OsrsStyle.TEXT), BorderLayout.EAST);
 			row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
 			topRows.add(row);
 		}
@@ -273,45 +250,6 @@ final class OverviewWindow extends JDialog
 		// First time it is shown (or after rows change while hidden): fit the window to its content.
 		pack();
 		setSize(500, getHeight());
-	}
-
-	/** The rank's trophy picture at its normal size. */
-	private static final class RankImage extends JPanel
-	{
-		private int rank;
-
-		RankImage()
-		{
-			setOpaque(false);
-			setPreferredSize(new Dimension(64, 46));
-		}
-
-		void setRank(int rank)
-		{
-			this.rank = rank;
-			repaint();
-		}
-
-		@Override
-		protected void paintComponent(Graphics g)
-		{
-			Graphics2D g2 = (Graphics2D) g.create();
-			g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-
-			if (Rank.isThirdAge(rank))
-			{
-				Rank.paintGlow(g2, 32, 18, 34);
-			}
-
-			BufferedImage image = Rank.image(rank, false);
-
-			if (image != null)
-			{
-				g2.drawImage(image, 0, 0, 64, 46, null);
-			}
-
-			g2.dispose();
-		}
 	}
 
 	/** A thicker rounded bar: red, with green filling in from the left. */

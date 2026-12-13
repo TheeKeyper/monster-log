@@ -51,7 +51,7 @@ final class BannerPainter
 
 	/**
 	 * Same banner with a picture on the left of the body and a different first line.
-	 * The new-rank banner uses this with the rank's trophy and "New Rank:".
+	 * Used when a banner needs a picture and a custom first line.
 	 */
 	static Dimension paint(Graphics2D g, String name, Font titleFont, Font bodyFont, float alpha,
 		BufferedImage icon, String subtitle)

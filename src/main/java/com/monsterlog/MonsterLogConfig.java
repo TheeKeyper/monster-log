@@ -67,50 +67,60 @@ public interface MonsterLogConfig extends Config
 	}
 
 	@ConfigItem(
-		keyName = "showRankBanner",
-		name = "Rank banner",
-		description = "Show a banner with the trophy when you earn a new rank. "
-			+ "Uses the banner time and the sound settings above.",
-		position = 6
-	)
-	default boolean showRankBanner()
-	{
-		return true;
-	}
-
-	@ConfigItem(
-		keyName = "announceRank",
-		name = "Rank chat message",
-		description = "Also send a chat message when you earn a new rank",
-		position = 7
-	)
-	default boolean announceRank()
-	{
-		return true;
-	}
-
-	@ConfigItem(
-		keyName = "showRankTrophy",
-		name = "Show rank trophy in panel",
-		description = "Show your current rank trophy in the top right of the Monster Log panel. "
-			+ "Your ranks are still earned when this is off, and the Trophy case button still works.",
-		position = 8
-	)
-	default boolean showRankTrophy()
-	{
-		return true;
-	}
-
-	@ConfigItem(
 		keyName = "downloadList",
 		name = "Download monster list",
 		description = "When on, checks the OSRS Wiki (oldschool.runescape.wiki) for new monster and NPC names "
 			+ "about once a week. The wiki's server can see your IP address. No account, character or game data is sent. "
 			+ "When off, only the list saved on your computer and the one bundled with the plugin are used.",
-		warning = "This feature submits your IP address to a 3rd-party server not controlled or verified by RuneLite developers",
 		position = 9
 	)
 	default boolean downloadList()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "downloadCardArt",
+		name = "Download card pictures",
+		description = "When on, a card's monster picture is downloaded once from the OSRS Wiki (oldschool.runescape.wiki) "
+			+ "and saved on your computer. The wiki's server can see your IP address. No account, character or game data is sent. "
+			+ "When off, cards show a plain placeholder instead of a picture.",
+		position = 10
+	)
+	default boolean downloadCardArt()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "announceCard",
+		name = "Card chat message",
+		description = "Post a chat message when you get a new card.",
+		position = 11
+	)
+	default boolean announceCard()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "rollAnimation",
+		name = "Card draw animation",
+		description = "Play a short flip animation when you get a new card.",
+		position = 12
+	)
+	default boolean rollAnimation()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "drawGreenOnly",
+		name = "Draw green logged monsters only",
+		description = "Only draw and trade for cards of green logged monsters. Cards you already own stay yours. You can switch this on or off any time.",
+		position = 13
+	)
+	default boolean drawGreenOnly()
 	{
 		return false;
 	}

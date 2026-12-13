@@ -41,7 +41,6 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
@@ -60,19 +59,19 @@ class MonsterLogPanel extends PluginPanel
 	private static final Color DONE_COLOR = new Color(120, 220, 120);
 	private static final Color TODO_COLOR = new Color(220, 100, 100);
 
-	private static final String FILTER_ALL = "All";
-	private static final String FILTER_DONE = "Done";
-	private static final String FILTER_TODO = "To do";
-	private static final String SORT_AZ = "Sort: A to Z";
-	private static final String SORT_KILLS = "Sort: Most";
-	private static final String SORT_LEAST = "Sort: Least";
-	private static final String SORT_RECENT = "Sort: Recent";
-	private static final int RECENT_COUNT = 20;
+	static final String FILTER_ALL = "All";
+	static final String FILTER_DONE = "Done";
+	static final String FILTER_TODO = "To do";
+	static final String SORT_AZ = "Sort: A to Z";
+	static final String SORT_KILLS = "Sort: Most";
+	static final String SORT_LEAST = "Sort: Least";
+	static final String SORT_RECENT = "Sort: Recent";
+	static final int RECENT_COUNT = 20;
 
 	private static final String OTHER = "Other";
 
 	// A to Z, then Other (names that don't start with a letter).
-	private static final List<String> GROUP_KEYS = new ArrayList<>();
+	static final List<String> GROUP_KEYS = new ArrayList<>();
 
 	static
 	{
@@ -147,26 +146,29 @@ class MonsterLogPanel extends PluginPanel
 	private final JLabel problemLabel = new JLabel();
 	private final JButton retryButton = new JButton("Retry");
 
-	private final JButton addButton = new JButton("Add monster");
-	private final JButton trophyButton = new JButton("Trophy case");
+	private final JButton notesButton = new JButton("Postcards from Death");
 	private final JButton settingsButton = new JButton("Settings");
 	private final JButton moreButton = new JButton("More...");
+	private final JButton cardsButton = new JButton("Trading cards");
+	private final JButton logButton = new JButton("Death's Monster Log");
 
 	// Under the More... button.
 	private final JPopupMenu moreMenu = new JPopupMenu();
-	private final JMenuItem refreshItem = new JMenuItem("Refresh list");
+	private final JButton refreshButton = new JButton("Refresh list");
+	private boolean refreshing;
+	private final JMenuItem addItem = new JMenuItem("Add monster");
 	private final JMenuItem exportItem = new JMenuItem("Export log");
 	private final JMenuItem importItem = new JMenuItem("Import log");
 
-	// The rank trophy in the top right, and the pop-up window that shows every trophy.
-	private final RankCorner rankCorner = new RankCorner(this::showTrophyCase);
-	private TrophyCaseWindow trophyCase;
+	private CardsWindow cardsWindow;
+	private MonsterLogWindow logWindow;
+	private NotesWindow notesWindow;
 	private OverviewWindow overview;
-	private int rankReached = 0;
-	private int rankDone = 0;
-	private int rankTotal = 0;
+	private int progressDone = 0;
+	private int progressTotal = 0;
+	// One button: "Collapse all" when every letter group shown is open, otherwise "Expand all".
 	private final JButton expandAllButton = new JButton("Expand all");
-	private final JButton collapseAllButton = new JButton("Collapse all");
+	private boolean allGroupsOpen = false;
 	private boolean loggedIn = false;
 
 	// One shared right-click menu for every row.
@@ -179,6 +181,38 @@ class MonsterLogPanel extends PluginPanel
 	private Map<String, Integer> killCounts;
 	// When each monster first turned green; used by "20 most recent".
 	private Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+	/** The logo picture shrunk smoothly to the size wanted (the file is bigger so it stays sharp). */
+	static ImageIcon scaledIcon(java.net.URL url, int w, int h)
+	{
+		try
+		{
+			java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(url);
+
+			// Shrink in halves while the picture is much bigger than wanted, so the last step stays smooth.
+			while (img.getWidth() >= w * 2 && img.getHeight() >= h * 2)
+			{
+				img = resized(img, img.getWidth() / 2, img.getHeight() / 2);
+			}
+
+			return new ImageIcon(resized(img, w, h));
+		}
+		catch (java.io.IOException e)
+		{
+			return new ImageIcon(url);
+		}
+	}
+
+	private static java.awt.image.BufferedImage resized(java.awt.image.BufferedImage src, int w, int h)
+	{
+		java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = out.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+		g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+		g.drawImage(src, 0, 0, w, h, null);
+		g.dispose();
+		return out;
+	}
 
 	MonsterLogPanel(MonsterLogPlugin plugin)
 	{
@@ -193,7 +227,7 @@ class MonsterLogPanel extends PluginPanel
 		header.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
 		summaryLabel.setForeground(Color.WHITE);
-		summaryLabel.setHorizontalAlignment(SwingConstants.LEFT);
+		summaryLabel.setHorizontalAlignment(SwingConstants.CENTER);
 
 		filterField.setToolTipText("Filter by monster name");
 		filterField.addFocusListener(new FocusAdapter()
@@ -230,7 +264,6 @@ class MonsterLogPanel extends PluginPanel
 		{
 			boolean grouped = SORT_AZ.equals(sortChoice.getSelectedItem());
 			expandAllButton.setEnabled(grouped);
-			collapseAllButton.setEnabled(grouped);
 			applyFilter();
 		});
 
@@ -245,19 +278,20 @@ class MonsterLogPanel extends PluginPanel
 		filters.add(filterField, BorderLayout.NORTH);
 		filters.add(filterRows, BorderLayout.SOUTH);
 
-		addButton.addActionListener(e -> promptAdd());
+		addItem.setToolTipText("Add a monster or NPC that isn't on the list");
+		addItem.addActionListener(e -> promptAdd());
 
-		refreshItem.setToolTipText("Check the monster list sources for new entries. Never removes anything.");
-		refreshItem.addActionListener(e -> plugin.refreshMasterList());
+		refreshButton.setToolTipText("Check the monster list sources for new entries. Never removes anything.");
+		refreshButton.addActionListener(e -> plugin.refreshMasterList());
 		exportItem.setToolTipText("Save a backup copy of your log to a file");
 		exportItem.addActionListener(e -> promptExport());
 		importItem.setToolTipText("Merge a backup file into your log. Nothing is removed.");
 		importItem.addActionListener(e -> promptImport());
-		moreMenu.add(refreshItem);
+		moreMenu.add(addItem);
 		moreMenu.add(exportItem);
 		moreMenu.add(importItem);
 
-		moreButton.setToolTipText("Refresh the list, export or import your log");
+		moreButton.setToolTipText("Add a monster, export or import your log");
 		moreButton.addActionListener(e ->
 		{
 			moreMenu.setPopupSize(Math.max(moreButton.getWidth(), moreMenu.getPreferredSize().width),
@@ -265,52 +299,164 @@ class MonsterLogPanel extends PluginPanel
 			moreMenu.show(moreButton, 0, moreButton.getHeight());
 		});
 
-		trophyButton.setToolTipText("See every trophy rank and what each one needs");
-		trophyButton.addActionListener(e -> showTrophyCase());
+		cardsButton.setToolTipText("Your trading cards: 1 point per new monster, " + CardBook.POINTS_PER_CARD + " points for a card");
+		cardsButton.addActionListener(e -> showCards());
+		logButton.setToolTipText("Open the big Monster Log window");
+		logButton.addActionListener(e -> showLogWindow());
 		settingsButton.setToolTipText("Where to find this plugin's settings");
 		settingsButton.addActionListener(e -> showSettingsHelp());
 
-		expandAllButton.addActionListener(e -> setAllGroups(true));
-		collapseAllButton.addActionListener(e -> setAllGroups(false));
+		expandAllButton.addActionListener(e -> setAllGroups(!allGroupsOpen));
 
-		for (JButton button : new JButton[]{addButton, trophyButton, moreButton,
-			expandAllButton, collapseAllButton, settingsButton})
+		for (JButton button : new JButton[]{notesButton, refreshButton, cardsButton, logButton, moreButton,
+			expandAllButton, settingsButton})
 		{
 			compact(button);
 		}
 
-		JPanel buttonGrid = new JPanel(new GridLayout(0, 2, 6, 6));
-		buttonGrid.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		buttonGrid.add(expandAllButton);
-		buttonGrid.add(collapseAllButton);
-		buttonGrid.add(addButton);
-		buttonGrid.add(trophyButton);
-		buttonGrid.add(settingsButton);
-		buttonGrid.add(moreButton);
+		// Trading cards is the big button on top; the smaller buttons sit below it.
+		cardsButton.setMargin(new Insets(10, 1, 10, 1));
+		cardsButton.setFont(cardsButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
+
+		// Postcards from Death keeps its size but is bold, like Trading cards.
+		notesButton.setFont(notesButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
+		notesButton.setToolTipText("Postcards from Death");
+		notesButton.addActionListener(e -> showNotes());
+
+		// The Death's Monster Log button is taller, with its name on one line in the biggest size that fits (22, or 16 if too wide).
+		logButton.setText("Death's Monster Log");
+		logButton.setMargin(new Insets(16, 1, 16, 1));
+		logButton.setFont(logButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
+		logButton.addComponentListener(new java.awt.event.ComponentAdapter()
+		{
+			@Override
+			public void componentResized(java.awt.event.ComponentEvent e)
+			{
+				float size = 22f;
+				java.awt.Font big = logButton.getFont().deriveFont(java.awt.Font.BOLD, size);
+
+				if (logButton.getFontMetrics(big).stringWidth(logButton.getText()) > logButton.getWidth() - 16)
+				{
+					size = 16f;
+				}
+
+				if (logButton.getFont().getSize2D() != size)
+				{
+					logButton.setFont(logButton.getFont().deriveFont(java.awt.Font.BOLD, size));
+				}
+			}
+		});
+
+		JPanel settingsRow = new JPanel(new GridLayout(1, 2, 6, 0));
+		settingsRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		settingsRow.add(settingsButton);
+		settingsRow.add(moreButton);
+
+		// Expand all / Collapse all (one button) and Refresh list share a row, above Settings and More...
+		// Add monster is under More...
+		JPanel expandRow = new JPanel(new GridLayout(1, 2, 6, 0));
+		expandRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		expandRow.add(expandAllButton);
+		expandRow.add(refreshButton);
+
+		JPanel smallButtons = new JPanel(new BorderLayout(0, 6));
+		smallButtons.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		smallButtons.add(expandRow, BorderLayout.NORTH);
+		smallButtons.add(settingsRow, BorderLayout.CENTER);
+
+		JPanel bigAndSmall = new JPanel(new BorderLayout(0, 6));
+		bigAndSmall.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		// The full-width buttons on top: Death's Monster Log, then Postcards from Death, then Trading cards.
+		JPanel bigButtons = new JPanel(new BorderLayout(0, 6));
+		bigButtons.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		bigButtons.add(logButton, BorderLayout.NORTH);
+		bigButtons.add(notesButton, BorderLayout.CENTER);
+		bigButtons.add(cardsButton, BorderLayout.SOUTH);
+		bigAndSmall.add(bigButtons, BorderLayout.NORTH);
+		bigAndSmall.add(smallButtons, BorderLayout.CENTER);
 
 		JPanel buttons = new JPanel(new BorderLayout(0, 6));
 		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		buttons.add(buttonGrid, BorderLayout.NORTH);
+		buttons.add(bigAndSmall, BorderLayout.NORTH);
 
-		JLabel hint = new JLabel("- Right-click a monster to edit it");
-		hint.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
-		JLabel hint1b = new JLabel("or look it up on the wiki");
-		hint1b.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		JLabel hint = new JLabel("- Right-click a monster/NPC to");
+		hint.setForeground(OsrsStyle.TEXT);
+		JLabel hint1b = new JLabel("look it up on the wiki, view its");
+		hint1b.setForeground(OsrsStyle.TEXT);
 		// Line up the second line under the words, not under the hyphen.
 		hint1b.setBorder(BorderFactory.createEmptyBorder(0, hint.getFontMetrics(hint.getFont()).stringWidth("- "), 0, 0));
+		JLabel hint1c = new JLabel("trading card or edit it");
+		hint1c.setForeground(OsrsStyle.TEXT);
+		hint1c.setBorder(hint1b.getBorder());
 		JLabel hint2 = new JLabel("- Click a letter to open or close it");
-		hint2.setForeground(ColorScheme.LIGHT_GRAY_COLOR);
+		hint2.setForeground(OsrsStyle.TEXT);
 
 		JPanel hintBox = new JPanel(new GridLayout(0, 1, 0, 2));
 		hintBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		hintBox.add(hint);
 		hintBox.add(hint1b);
+		hintBox.add(hint1c);
 		hintBox.add(hint2);
+
+		int dash = hint.getFontMetrics(hint.getFont()).stringWidth("- ");
+		String[][] cardHints = {
+			{"- Every new monster/NPC logged", "0"},
+			{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"},
+			{"turned in for a trading card", "1"},
+			{"- Read Postcards from Death for", "0"},
+			{"lore and updates to the", "1"},
+			{"Monster Log", "1"}
+		};
+
+		for (String[] line : cardHints)
+		{
+			JLabel label = new JLabel(line[0]);
+			label.setForeground(OsrsStyle.TEXT);
+
+			if ("1".equals(line[1]))
+			{
+				label.setBorder(BorderFactory.createEmptyBorder(0, dash, 0, 0));
+			}
+			else
+			{
+				label.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
+			}
+
+			hintBox.add(label);
+		}
+
+		// The hints fold away under a clickable title.
+		JLabel hintTitle = new JLabel("Quick Guide and Tips");
+		hintTitle.setIcon(new HintArrowIcon(true));
+		hintTitle.setIconTextGap(8);
+		hintTitle.setForeground(OsrsStyle.ORANGE);
+		hintTitle.setFont(hintTitle.getFont().deriveFont(Font.BOLD, 16f));
+		hintTitle.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+		hintTitle.setToolTipText("Click to show or hide");
+		hintTitle.setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
+
+		JPanel hintSection = new JPanel(new BorderLayout());
+		hintSection.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		hintSection.add(hintTitle, BorderLayout.NORTH);
+		hintSection.add(hintBox, BorderLayout.CENTER);
+
+		hintTitle.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mouseClicked(MouseEvent e)
+			{
+				boolean show = !hintBox.isVisible();
+				hintBox.setVisible(show);
+				hintTitle.setIcon(new HintArrowIcon(show));
+				hintSection.revalidate();
+				hintSection.repaint();
+			}
+		});
 
 		JPanel south = new JPanel(new BorderLayout(0, 6));
 		south.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		south.add(buttons, BorderLayout.NORTH);
-		south.add(hintBox, BorderLayout.SOUTH);
+		south.add(hintSection, BorderLayout.SOUTH);
 
 		JPanel summaryBox = new JPanel(new BorderLayout(0, 4));
 		summaryBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -318,22 +464,28 @@ class MonsterLogPanel extends PluginPanel
 		summaryBox.add(summaryLabel, BorderLayout.NORTH);
 		summaryBox.add(summaryBar, BorderLayout.SOUTH);
 
-		// The plugin's logo on the left, the rank trophy on the right, and the name
-		// centered in the space between them.
-		// If the space is too narrow the name shrinks a little instead of being cut off with "...".
-		JLabel titleLabel = new JLabel("Monster Log", SwingConstants.CENTER)
+		// The plugin's book logo centered on top, the name on one line under it, and a gold line under that.
+		JLabel titleLabel = new JLabel("Death's Monster Log", SwingConstants.CENTER)
 		{
+			@Override
+			public java.awt.Dimension getPreferredSize()
+			{
+				java.awt.Dimension d = super.getPreferredSize();
+				return new java.awt.Dimension(d.width, getFontMetrics(getFont().deriveFont(Font.BOLD, 24f)).getHeight() + 6);
+			}
+
 			@Override
 			protected void paintComponent(Graphics g)
 			{
 				Graphics2D g2 = (Graphics2D) g.create();
 				g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-				Font font = getFont();
+				Font font = getFont().deriveFont(Font.BOLD, 24f);
 				FontMetrics metrics = getFontMetrics(font);
 
-				while (metrics.stringWidth(getText()) > getWidth() && font.getSize2D() > 11f)
+				// One line: the bigger size if it fits, the sharp small size if not.
+				if (metrics.stringWidth(getText()) > getWidth() - 4)
 				{
-					font = font.deriveFont(font.getSize2D() - 1f);
+					font = font.deriveFont(16f);
 					metrics = getFontMetrics(font);
 				}
 
@@ -345,14 +497,17 @@ class MonsterLogPanel extends PluginPanel
 				g2.dispose();
 			}
 		};
-		titleLabel.setForeground(Color.WHITE);
-		titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD, 20f));
+		titleLabel.setForeground(OsrsStyle.ORANGE);
+		titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD, 24f));
 		JLabel logoLabel = new JLabel();
+		logoLabel.setHorizontalAlignment(SwingConstants.CENTER);
+		// Some room above the book and a gap between the book and the name.
+		logoLabel.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 0));
 		java.net.URL logoUrl = MonsterLogPanel.class.getResource("monsterlog_logo.png");
 
 		if (logoUrl != null)
 		{
-			logoLabel.setIcon(new ImageIcon(logoUrl));
+			logoLabel.setIcon(scaledIcon(logoUrl, 58, 72));
 		}
 
 		logoLabel.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
@@ -366,12 +521,37 @@ class MonsterLogPanel extends PluginPanel
 			}
 		});
 
+		// The name opens the overview too, the same as the logo.
+		titleLabel.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+		titleLabel.setToolTipText("Click for your overview");
+		titleLabel.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mouseClicked(MouseEvent e)
+			{
+				showOverview();
+			}
+		});
+
 		JPanel titleRow = new JPanel(new BorderLayout(4, 0));
 		titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		titleRow.setBorder(BorderFactory.createEmptyBorder(0, 0, 12, 0));
-		titleRow.add(logoLabel, BorderLayout.WEST);
+		titleRow.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
+		titleRow.add(logoLabel, BorderLayout.NORTH);
 		titleRow.add(titleLabel, BorderLayout.CENTER);
-		titleRow.add(rankCorner, BorderLayout.EAST);
+
+		// A thin gold line between the name and the progress.
+		JPanel goldLine = new JPanel()
+		{
+			@Override
+			protected void paintComponent(Graphics g)
+			{
+				g.setColor(new Color(214, 170, 70));
+				g.fillRect(24, 3, Math.max(0, getWidth() - 48), 1);
+			}
+		};
+		goldLine.setOpaque(false);
+		goldLine.setPreferredSize(new java.awt.Dimension(10, 8));
+		titleRow.add(goldLine, BorderLayout.SOUTH);
 
 		JPanel top = new JPanel(new BorderLayout());
 		top.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -397,12 +577,8 @@ class MonsterLogPanel extends PluginPanel
 				return;
 			}
 
-			int result = JOptionPane.showConfirmDialog(this,
-				"Reset kills for " + menuTarget + "? It goes back to red.",
-				"Reset kills",
-				JOptionPane.YES_NO_OPTION);
-
-			if (result == JOptionPane.YES_OPTION)
+			if (OsrsStyle.confirm(this, "Reset kills", "Reset kills for " + menuTarget + "? It goes back to red.",
+				"Reset", "Cancel"))
 			{
 				plugin.setKillCount(menuTarget, 0);
 			}
@@ -416,15 +592,21 @@ class MonsterLogPanel extends PluginPanel
 		JMenuItem removeItem = new JMenuItem("Remove from list");
 		removeItem.addActionListener(e -> promptRemove());
 
-		rowMenu.add(toggleKilledItem);
+		JMenuItem cardItem = new JMenuItem("View trading card");
+		cardItem.addActionListener(e -> viewCard());
+
 		rowMenu.add(wikiItem);
+		rowMenu.add(cardItem);
+		rowMenu.add(toggleKilledItem);
 		rowMenu.add(countItem);
 		rowMenu.add(removeItem);
+		OsrsStyle.styleMenu(rowMenu);
+		OsrsStyle.styleMenu(moreMenu);
 
 		list.setCellRenderer(new EntryRenderer());
 		list.setFixedCellHeight(26);
 		list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-		list.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		list.setBackground(OsrsStyle.WELL);
 		list.addMouseListener(new MouseAdapter()
 		{
 			@Override
@@ -443,7 +625,8 @@ class MonsterLogPanel extends PluginPanel
 
 		JScrollPane scrollPane = new JScrollPane(list,
 			ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-		scrollPane.setBorder(BorderFactory.createEmptyBorder());
+		scrollPane.setBorder(OsrsStyle.sunken());
+		scrollPane.getViewport().setBackground(OsrsStyle.WELL);
 
 		compact(retryButton);
 		retryButton.addActionListener(e -> plugin.refreshMasterList());
@@ -460,8 +643,27 @@ class MonsterLogPanel extends PluginPanel
 		center.add(problemBox, BorderLayout.NORTH);
 		center.add(scrollPane, BorderLayout.CENTER);
 
+		center.setBorder(BorderFactory.createEmptyBorder(0, 8, 8, 8));
+
+		// The stone look: see-through panels over a stone background, stone buttons, fields and menus.
+		OsrsStyle.onStone(header);
+		OsrsStyle.onStone(center);
+		OsrsStyle.styleButtons(header, null, 6, 1);
+		OsrsStyle.styleButtons(center, null, 4, 8);
+		OsrsStyle.styleField(filterField);
+		OsrsStyle.styleCombo(statusFilter);
+		OsrsStyle.styleCombo(sortChoice);
+
 		add(header, BorderLayout.NORTH);
 		add(center, BorderLayout.CENTER);
+	}
+
+	@Override
+	protected void paintComponent(Graphics g)
+	{
+		Graphics2D g2 = (Graphics2D) g.create();
+		OsrsStyle.paintStone(g2, getWidth(), getHeight());
+		g2.dispose();
 	}
 
 	private static void compact(JButton button)
@@ -481,48 +683,71 @@ class MonsterLogPanel extends PluginPanel
 		this.killCounts = killCounts;
 		this.doneAt = doneAt;
 		applyFilter();
+		updateLogWindow();
+	}
+
+	/** Keeps the big Monster Log window in step with the list, if it is open. */
+	private void updateLogWindow()
+	{
+		if (logWindow != null)
+		{
+			logWindow.setData(masterList, killCounts, loggedIn, doneAt);
+		}
+	}
+
+	/** Used by the big window's Refresh list button. */
+	void refreshList()
+	{
+		plugin.refreshMasterList();
 	}
 
 	void setRefreshing(boolean refreshing)
 	{
-		refreshItem.setEnabled(!refreshing);
-		refreshItem.setText(refreshing ? "Refreshing..." : "Refresh list");
-	}
-
-	/** Shows or hides the rank trophy in the top right (the "Show rank trophy in panel" setting). */
-	void setRankVisible(boolean visible)
-	{
-		rankCorner.setVisible(visible);
-		revalidate();
-		repaint();
-	}
-
-	/** Updates the rank trophy and the Trophy case window. */
-	void setRank(int rank, int done, int total)
-	{
-		rankReached = Rank.clamp(rank);
-		rankDone = done;
-		rankTotal = total;
-		rankCorner.setRank(rankReached);
-
-		if (trophyCase != null)
+		this.refreshing = refreshing;
+		if (logWindow != null)
 		{
-			trophyCase.update(rankReached, rankDone, rankTotal);
+			logWindow.setRefreshing(refreshing);
 		}
+		refreshButton.setEnabled(!refreshing);
+		refreshButton.setText(refreshing ? "Refreshing..." : "Refresh list");
+	}
 
+	/** Updates how much of the list is done (shown in the Overview window). */
+	void setProgress(int done, int total)
+	{
+		progressDone = done;
+		progressTotal = total;
+
+		updateOverview();
+	}
+
+	private void updateOverview()
+	{
 		if (overview != null)
 		{
-			overview.update(rankReached, rankDone, rankTotal, killCounts);
+			overview.update(progressDone, progressTotal, killCounts, plugin.cardPointsEarned(), plugin.cardCount(), plugin.cardsTraded());
 		}
 	}
 
-	/** Closes the Trophy case window when the plugin is turned off. */
+	/** Closes the card, overview, Monster Log and postcard windows when the plugin is turned off. */
 	void closeWindows()
 	{
-		if (trophyCase != null)
+		if (notesWindow != null)
 		{
-			trophyCase.dispose();
-			trophyCase = null;
+			notesWindow.dispose();
+			notesWindow = null;
+		}
+
+		if (logWindow != null)
+		{
+			logWindow.dispose();
+			logWindow = null;
+		}
+
+		if (cardsWindow != null)
+		{
+			cardsWindow.dispose();
+			cardsWindow = null;
 		}
 
 		if (overview != null)
@@ -539,7 +764,7 @@ class MonsterLogPanel extends PluginPanel
 			overview = new OverviewWindow(SwingUtilities.getWindowAncestor(this));
 		}
 
-		overview.update(rankReached, rankDone, rankTotal, killCounts);
+		updateOverview();
 
 		if (!overview.isVisible())
 		{
@@ -550,22 +775,77 @@ class MonsterLogPanel extends PluginPanel
 		overview.toFront();
 	}
 
-	private void showTrophyCase()
+	/** Called by the plugin when points or cards change. */
+	void refreshCards()
 	{
-		if (trophyCase == null)
+		SwingUtilities.invokeLater(() ->
 		{
-			trophyCase = new TrophyCaseWindow(SwingUtilities.getWindowAncestor(this), plugin::resetRank);
+			if (cardsWindow != null)
+			{
+				cardsWindow.update();
+			}
+
+			updateOverview();
+		});
+	}
+
+	private void showLogWindow()
+	{
+		if (logWindow == null)
+		{
+			logWindow = new MonsterLogWindow(SwingUtilities.getWindowAncestor(this), this);
+			logWindow.setRefreshing(refreshing);
 		}
 
-		trophyCase.update(rankReached, rankDone, rankTotal);
+		logWindow.setData(masterList, killCounts, loggedIn, doneAt);
 
-		if (!trophyCase.isVisible())
+		if (!logWindow.isVisible())
 		{
-			trophyCase.setLocationRelativeTo(SwingUtilities.getWindowAncestor(this));
+			logWindow.setLocationRelativeTo(SwingUtilities.getWindowAncestor(this));
 		}
 
-		trophyCase.setVisible(true);
-		trophyCase.toFront();
+		logWindow.setVisible(true);
+		logWindow.toFront();
+	}
+
+	/** The button says how many postcards are waiting: "Postcards from Death (1)". */
+	void setNotesUnread(int unread)
+	{
+		notesButton.setText(unread > 0 ? "Postcards from Death (" + unread + ")" : "Postcards from Death");
+	}
+
+	private void showNotes()
+	{
+		if (notesWindow == null)
+		{
+			notesWindow = new NotesWindow(SwingUtilities.getWindowAncestor(this), plugin);
+		}
+
+		if (!notesWindow.isVisible())
+		{
+			notesWindow.setLocationRelativeTo(SwingUtilities.getWindowAncestor(this));
+		}
+
+		notesWindow.setVisible(true);
+		notesWindow.toFront();
+	}
+
+	private void showCards()
+	{
+		if (cardsWindow == null)
+		{
+			cardsWindow = new CardsWindow(SwingUtilities.getWindowAncestor(this), plugin);
+		}
+
+		cardsWindow.update();
+
+		if (!cardsWindow.isVisible())
+		{
+			cardsWindow.setLocationRelativeTo(SwingUtilities.getWindowAncestor(this));
+		}
+
+		cardsWindow.setVisible(true);
+		cardsWindow.toFront();
 	}
 
 	/** Shows a message with a Retry button when the list couldn't be downloaded. */
@@ -582,9 +862,10 @@ class MonsterLogPanel extends PluginPanel
 	void setLoggedIn(boolean loggedIn)
 	{
 		this.loggedIn = loggedIn;
-		addButton.setEnabled(loggedIn);
+		addItem.setEnabled(loggedIn);
 		exportItem.setEnabled(loggedIn);
 		importItem.setEnabled(loggedIn);
+		updateLogWindow();
 	}
 
 	/** Shows a note when downloads are turned off in the settings. */
@@ -603,14 +884,13 @@ class MonsterLogPanel extends PluginPanel
 	/** RuneLite doesn't let a plugin open its own settings, so this says where they are. */
 	private void showSettingsHelp()
 	{
-		JOptionPane.showMessageDialog(this,
-			"<html><body style='width: 220px'>Monster Log's settings are in RuneLite's own settings:"
+		OsrsStyle.info(this, "Settings",
+			"<html><body style='width: 260px'>Monster Log's settings are in RuneLite's own settings:"
 				+ "<ol style='margin-top: 4px; margin-bottom: 0px'>"
 				+ "<li>Click the wrench icon on the right side of RuneLite.</li>"
 				+ "<li>Type \"Monster Log\" in the search box.</li>"
 				+ "<li>Click the little gear next to Monster Log.</li>"
-				+ "</ol></body></html>",
-			"Settings", JOptionPane.INFORMATION_MESSAGE);
+				+ "</ol></body></html>");
 	}
 
 	private void promptExport()
@@ -631,9 +911,8 @@ class MonsterLogPanel extends PluginPanel
 
 		Filepath file = chosen.get(0);
 
-		if (file.exists() && JOptionPane.showConfirmDialog(this,
-			file.getFileName() + " already exists. Replace it?", "Export log",
-			JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION)
+		if (file.exists() && !OsrsStyle.confirm(this, "Export log",
+			file.getFileName() + " already exists. Replace it?", "Replace", "Cancel"))
 		{
 			return;
 		}
@@ -641,12 +920,11 @@ class MonsterLogPanel extends PluginPanel
 		try
 		{
 			plugin.exportLog(file);
-			JOptionPane.showMessageDialog(this, "Log exported.", "Export log", JOptionPane.INFORMATION_MESSAGE);
+			OsrsStyle.info(this, "Export log", "Log exported.");
 		}
 		catch (IOException ex)
 		{
-			JOptionPane.showMessageDialog(this, "Couldn't write that file: " + ex.getMessage(),
-				"Export log", JOptionPane.ERROR_MESSAGE);
+			OsrsStyle.error(this, "Export log", "Couldn't write that file: " + ex.getMessage());
 		}
 	}
 
@@ -664,11 +942,8 @@ class MonsterLogPanel extends PluginPanel
 			return;
 		}
 
-		int result = JOptionPane.showConfirmDialog(this,
-			"Merge this file into your log? Nothing is removed, and the higher kill count wins.",
-			"Import log", JOptionPane.YES_NO_OPTION);
-
-		if (result != JOptionPane.YES_OPTION)
+		if (!OsrsStyle.confirm(this, "Import log",
+			"Merge this file into your log? Nothing is removed, and the higher kill count wins.", "Merge", "Cancel"))
 		{
 			return;
 		}
@@ -679,15 +954,13 @@ class MonsterLogPanel extends PluginPanel
 		}
 		catch (IOException | JsonParseException ex)
 		{
-			JOptionPane.showMessageDialog(this, "Couldn't read that file as a Monster Log backup.",
-				"Import log", JOptionPane.ERROR_MESSAGE);
+			OsrsStyle.error(this, "Import log", "Couldn't read that file as a Monster Log backup.");
 		}
 	}
 
-	private void promptAdd()
+	void promptAdd()
 	{
-		String input = JOptionPane.showInputDialog(this,
-			"Monster or NPC name:", "Add monster", JOptionPane.PLAIN_MESSAGE);
+		String input = OsrsStyle.input(this, "Add monster", "Monster or NPC name:", null);
 
 		if (input != null && !input.trim().isEmpty())
 		{
@@ -704,9 +977,8 @@ class MonsterLogPanel extends PluginPanel
 
 		int current = killCounts == null ? 0 : killCounts.getOrDefault(menuTarget, 0);
 
-		String input = (String) JOptionPane.showInputDialog(this,
-			"Kill count for " + menuTarget + " (0 = not done):",
-			"Set kill count", JOptionPane.PLAIN_MESSAGE, null, null, String.valueOf(current));
+		String input = OsrsStyle.input(this, "Set kill count",
+			"Kill count for " + menuTarget + " (0 = not done):", String.valueOf(current));
 
 		if (input == null)
 		{
@@ -719,8 +991,7 @@ class MonsterLogPanel extends PluginPanel
 		}
 		catch (NumberFormatException ex)
 		{
-			JOptionPane.showMessageDialog(this, "Enter a whole number.", "Set kill count",
-				JOptionPane.WARNING_MESSAGE);
+			OsrsStyle.warn(this, "Set kill count", "Enter a whole number.");
 		}
 	}
 
@@ -731,13 +1002,9 @@ class MonsterLogPanel extends PluginPanel
 			return;
 		}
 
-		int result = JOptionPane.showConfirmDialog(this,
+		if (OsrsStyle.confirm(this, "Remove from list",
 			"Remove " + menuTarget + " from the list? Its kill count is erased too, "
-				+ "and refreshes won't add it back. Use Add monster to restore it.",
-			"Remove from list",
-			JOptionPane.YES_NO_OPTION);
-
-		if (result == JOptionPane.YES_OPTION)
+				+ "and refreshes won't add it back. Use Add monster to restore it.", "Remove", "Cancel"))
 		{
 			plugin.removeMonster(menuTarget);
 		}
@@ -883,6 +1150,9 @@ class MonsterLogPanel extends PluginPanel
 		}
 		else
 		{
+			boolean everyOpen = true;
+			boolean anyGroup = false;
+
 			for (int i = 0; i < groups.size(); i++)
 			{
 				List<Entry> group = groups.get(i);
@@ -895,12 +1165,18 @@ class MonsterLogPanel extends PluginPanel
 				String key = GROUP_KEYS.get(i);
 				boolean open = isOpen(key, searching);
 				shown.add(Entry.header(key, groupDone[i], group.size(), open));
+				anyGroup = true;
+				everyOpen &= open;
 
 				if (open)
 				{
 					shown.addAll(group);
 				}
 			}
+
+			// The one button offers the opposite of what the list shows now.
+			allGroupsOpen = anyGroup && everyOpen;
+			expandAllButton.setText(allGroupsOpen ? "Collapse all" : "Expand all");
 		}
 
 		model.setItems(shown);
@@ -913,7 +1189,7 @@ class MonsterLogPanel extends PluginPanel
 	}
 
 	/** A to Z are 0 to 25. Anything that doesn't start with a letter goes last, in Other. */
-	private static int groupIndex(String name)
+	static int groupIndex(String name)
 	{
 		if (name.isEmpty())
 		{
@@ -1022,10 +1298,71 @@ class MonsterLogPanel extends PluginPanel
 			return;
 		}
 
-		menuTarget = model.getElementAt(index).name;
+		showRowMenu(list, e.getX(), e.getY(), model.getElementAt(index).name);
+	}
+
+	/** Opens the right-click menu for one monster. Used by the side panel's list and by the big Monster Log window. */
+	void showRowMenu(Component invoker, int x, int y, String name)
+	{
+		menuTarget = name;
 		boolean killed = killCounts != null && killCounts.containsKey(menuTarget);
 		toggleKilledItem.setText(killed ? "Reset kills" : "Mark as done");
-		rowMenu.show(list, e.getX(), e.getY());
+		rowMenu.show(invoker, x, y);
+	}
+
+	/** Shows what this monster's trading card looks like, whether or not you own it yet. */
+	private void viewCard()
+	{
+		if (menuTarget == null)
+		{
+			return;
+		}
+
+		String name = menuTarget;
+		boolean owned = false;
+
+		for (String card : plugin.cardNames())
+		{
+			if (card.equalsIgnoreCase(name))
+			{
+				owned = true;
+				break;
+			}
+		}
+
+		JPanel box = new JPanel(new BorderLayout(0, 8));
+		JLabel heading = new JLabel(name, JLabel.CENTER);
+		heading.setForeground(OsrsStyle.ORANGE);
+		heading.setFont(heading.getFont().deriveFont(Font.BOLD, 16f));
+		JPanel top = new JPanel(new java.awt.GridLayout(0, 1, 0, 2));
+		top.add(heading);
+
+		if (owned)
+		{
+			JLabel ownedLabel = new JLabel("You own this card", JLabel.CENTER);
+			ownedLabel.setForeground(OsrsStyle.WHITE);
+			top.add(ownedLabel);
+		}
+		else
+		{
+			// Big gold words so it is clear this is only a preview of a card you don't have yet.
+			JLabel preview = new JLabel("PREVIEW", JLabel.CENTER);
+			preview.setFont(preview.getFont().deriveFont(Font.BOLD, 32f));
+			preview.setForeground(new Color(226, 180, 60));
+			JLabel notYet = new JLabel("NOT YET COLLECTED", JLabel.CENTER);
+			notYet.setFont(notYet.getFont().deriveFont(Font.BOLD, 16f));
+			notYet.setForeground(new Color(226, 180, 60));
+			top.add(preview);
+			top.add(notYet);
+		}
+
+		box.add(top, BorderLayout.NORTH);
+		JPanel center = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 0, 0));
+		CardTile tile = new CardTile(plugin, name, plugin.cardKills(name), 2);
+		tile.setGreyedOut(!owned);
+		center.add(tile);
+		box.add(center, BorderLayout.CENTER);
+		OsrsStyle.info(this, "Trading card", box);
 	}
 
 	/** Opens the monster's wiki page in the player's browser (a wiki search for names added by hand). */
@@ -1101,16 +1438,19 @@ class MonsterLogPanel extends PluginPanel
 		@Override
 		public Dimension getPreferredSize()
 		{
-			return new Dimension(1, 4);
+			return new Dimension(1, 8);
 		}
 
 		@Override
 		protected void paintComponent(Graphics g)
 		{
-			g.setColor(TODO_COLOR);
+			g.setColor(OsrsStyle.OUTLINE);
 			g.fillRect(0, 0, getWidth(), getHeight());
+			int innerW = Math.max(0, getWidth() - 2);
+			g.setColor(TODO_COLOR);
+			g.fillRect(1, 1, innerW, getHeight() - 2);
 			g.setColor(DONE_COLOR);
-			g.fillRect(0, 0, (int) Math.round(getWidth() * fraction), getHeight());
+			g.fillRect(1, 1, (int) Math.round(innerW * fraction), getHeight() - 2);
 		}
 	}
 
@@ -1169,7 +1509,7 @@ class MonsterLogPanel extends PluginPanel
 		{
 			Graphics2D g2 = (Graphics2D) g.create();
 			g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			g2.setColor(Color.WHITE);
+			g2.setColor(OsrsStyle.ORANGE);
 
 			if (open)
 			{
@@ -1238,9 +1578,9 @@ class MonsterLogPanel extends PluginPanel
 		{
 			super(new BorderLayout());
 			setOpaque(true);
-			setBackground(ColorScheme.DARKER_GRAY_COLOR);
+			setBackground(OsrsStyle.WELL);
 			setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
-			countLabel.setForeground(ColorScheme.BRAND_ORANGE);
+			countLabel.setForeground(OsrsStyle.TEXT);
 			add(nameLabel, BorderLayout.CENTER);
 			add(countLabel, BorderLayout.EAST);
 		}
@@ -1255,6 +1595,10 @@ class MonsterLogPanel extends PluginPanel
 			{
 				return;
 			}
+
+			g.setColor(OsrsStyle.LIGHT);
+			g.drawLine(0, 0, getWidth() - 1, 0);
+			g.drawLine(0, 0, 0, getHeight() - 1);
 
 			int barHeight = 3;
 			int y = getHeight() - barHeight;
@@ -1279,12 +1623,12 @@ class MonsterLogPanel extends PluginPanel
 		{
 			if (entry.header)
 			{
-				setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
+				setBackground(OsrsStyle.BUTTON);
 				setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
 				nameLabel.setIcon(entry.open ? OPEN_ICON : CLOSED_ICON);
 				nameLabel.setText(" " + entry.name);
-				nameLabel.setForeground(Color.WHITE);
-				countLabel.setForeground(Color.WHITE);
+				nameLabel.setForeground(OsrsStyle.ORANGE);
+				countLabel.setForeground(OsrsStyle.TEXT);
 				countLabel.setText(entry.groupDone + " / " + entry.groupTotal);
 				showBar = true;
 				barFraction = entry.groupTotal == 0 ? 0 : (double) entry.groupDone / entry.groupTotal;
@@ -1293,14 +1637,64 @@ class MonsterLogPanel extends PluginPanel
 
 			showBar = false;
 			boolean done = entry.count > 0;
-			setBackground(ColorScheme.DARKER_GRAY_COLOR);
+			setBackground(OsrsStyle.WELL);
 			setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 8));
 			nameLabel.setIcon(done ? CHECK_ICON : NO_CHECK_ICON);
 			nameLabel.setText(entry.name);
 			nameLabel.setForeground(done ? DONE_COLOR : TODO_COLOR);
-			countLabel.setForeground(ColorScheme.BRAND_ORANGE);
+			countLabel.setForeground(OsrsStyle.TEXT);
 			countLabel.setText(done ? String.valueOf(entry.count) : "");
 			return this;
+		}
+	}
+
+	/** A small gold triangle: pointing down when the section is open, right when it is closed. */
+	static final class HintArrowIcon implements javax.swing.Icon
+	{
+		private static final int SIZE = 14;
+		private final boolean open;
+
+		HintArrowIcon(boolean open)
+		{
+			this.open = open;
+		}
+
+		@Override
+		public void paintIcon(java.awt.Component c, java.awt.Graphics g, int x, int y)
+		{
+			java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+			g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+			g2.setColor(new Color(0, 0, 0, 90));
+			g2.fillRoundRect(x, y, SIZE, SIZE, 4, 4);
+			g2.setColor(new Color(255, 200, 60));
+			int[] xs;
+			int[] ys;
+
+			if (open)
+			{
+				xs = new int[]{x + 3, x + SIZE - 3, x + SIZE / 2};
+				ys = new int[]{y + 4, y + 4, y + SIZE - 4};
+			}
+			else
+			{
+				xs = new int[]{x + 4, x + 4, x + SIZE - 4};
+				ys = new int[]{y + 3, y + SIZE - 3, y + SIZE / 2};
+			}
+
+			g2.fillPolygon(xs, ys, 3);
+			g2.dispose();
+		}
+
+		@Override
+		public int getIconWidth()
+		{
+			return SIZE;
+		}
+
+		@Override
+		public int getIconHeight()
+		{
+			return SIZE;
 		}
 	}
 }

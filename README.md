@@ -1,118 +1,198 @@
 # Monster Log
 
 A collection-log-style checklist of every killable monster in Old School
-RuneScape. Everything starts red. When you kill a monster it turns green and
-shows how many you've killed. Things you can't kill (shopkeepers, quest NPCs)
-aren't on the list.
+RuneScape. Every name on the list starts out red. When you kill a monster/NPC, the name turns green and
+tracks how many of each you've killed. Things you can't kill (shopkeepers, some quest NPCs, etc.)
+aren't on the list. It's called **Monster Log** when you search for it in RuneLite, and **Death's Monster Log** in game.
+
+![The Monster Log side panel](docs/side-panel.png)
+
 
 ## What it does
-- Shows every killable monster in a side panel: red until you kill it, green
-  with a kill count after.
-- Pops up a banner and plays a sound the first time you kill a new monster,
-  and can post a chat message.
-- Gives you trophy ranks as you finish more of the list, from Cabbage up to
-  Third Age.
-- Keeps a separate log for each of your OSRS accounts.
+
+* Shows every killable monster/NPC in a side panel: names on the list are red until you kill that monster/NPC, then turn green
+with a kill count after.
+* Pops up a banner, like the collection log, and plays a sound the first time you kill a new monster. It can also post a chat message.
+* Earns trading cards of any killable monster/NPC in the game as you log new ones (see Trading cards).
+* Brings you postcards from Death with lore, updates and news about the Monster Log.
+* Keeps a separate log for each of your OSRS accounts.
+
+![The new entry banner](docs/new-entry-banner.png)
+
 
 ## Using it
-- **Overview:** click the Monster Log book icon at the top of the panel to open
-  a window with your progress, rank, how many monsters are done and to do,
-  your total kills and your 10 highest kill counts.
-- **Search and filter:** type in the search box, pick All, Done or To do, and
-  choose a sort: A to Z (in letter groups), Most, Least or Recent.
-- **Right-click an entry:** Mark as done (or Reset kills), Open wiki page, Set
-  kill count..., or Remove from list.
-- **Add monster:** adds anything by name, for something that isn't on the list.
-- **More...:** Refresh list, Export log and Import log.
-- **Trophy case:** opens a window showing all 20 trophies.
+
+* **Overview:** click the book logo or the title at the top of the panel to open
+a window with your progress, how many monsters are done and to do, your
+total kills, the card points and trading cards you have earned, how many
+cards you have traded, and your 10
+highest kill counts.
+
+![The Overview window](docs/overview.png)
+
+* **Search and filter:** type in the search box, pick All, Done or To do, and
+choose a sort: A to Z (in letter groups), Most, Least or Recent.
+* **Right-click an entry:** Mark as done (or Reset kills), Open wiki page, View
+trading card (a preview of that monster's card, even if you don't own it),
+Set kill count..., or Remove from list.
+* **Death's Monster Log:** the big button at the top opens a bigger window with
+your monsters written in a purple book called Death's Monster Log. The book starts shut, with a note from
+Death taped to the cover, and opens by itself after 12 seconds (or click the
+cover, or press **Open log**). Each page lists the monsters/NPCs in the log, in alphabetical order by default. Each letter starts on a new page with its letter at the top, count and progress bar, and letter tabs down the page edges show which letters are behind
+you and which are still to come. Turn pages with **First page**, **Back**,
+**Next** and **Last page** under the book, the arrows at the page corners, by
+clicking a page's outer edge, with the mouse wheel or the left and right arrow
+keys. Click a letter or a tab to flip to it, or type a page number or a letter
+and press **Go**. Going back from the first pages, or **Close log**, shuts the
+book. The window has the same search, filter, sort, right-click menu, Refresh
+list and Add monster as the panel, and its own Quick Guide and Tips. Empty
+pages show a faded picture of Death, and the pages carry the odd old bloodstain.
+
+![Death's Monster Log, closed](docs/log-book-closed.png)
+
+![Death's Monster Log, open on the A pages](docs/log-book-open.png)
+
+* **Postcards from Death:** the button under it opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, the button says how many, like "Postcards from
+Death (1)", and the unread ones are marked New. Pick a postcard on the left to
+read it, and click the card or press **Turn over** to see the picture on the
+front. New postcards come with plugin updates, so nothing is downloaded. Each
+postcard is dated the day you got it: the day you installed the plugin, or the
+day an update brought it.
+
+![Postcards from Death](docs/postcards.png)
+
+* **Trading cards:** the button under that opens Death's Card Collection (see
+Trading cards).
+* **Expand all / Collapse all** (in the panel): one button that opens or closes
+every letter group. It says Collapse all when every group is open, and Expand
+all otherwise.
+* **Refresh list:** checks for new monsters now (see Network use).
+* **Settings:** shows where the plugin's settings are in RuneLite.
+* **More...:** Add monster (adds anything by name, for something that isn't on
+the list), Export log and Import log.
+
+The panel's hints under the buttons also remind you: every new monster/NPC logged
+earns 1 point, and 5 points can be turned in for a trading card.
 
 ## What counts as a kill
-Only NPCs you hit at least once count, so other players' kills nearby don't
+
+A kill only counts if you hit the NPC at least once before it dies, so other players' kills nearby don't
 turn entries green.
 
 ## The list only changes when you change it
-- Updates only add names. If a monster is renamed or dropped from the wiki,
-  your copy keeps it until you remove it.
-- Entries you removed stay removed.
-- Anything you kill that isn't on the list is added automatically.
 
-## Ranks and trophies
-Your progress earns trophy ranks, from Cabbage up to Third Age. A rank is
-earned when the share of the list you have done reaches its percent. **A rank,
-once earned, is never lost**: the highest one reached is saved for each
-account, even if the list later grows or you remove monsters. "(t)" means gold
-trim.
+* Updates only add names. If a monster is renamed or dropped from the wiki,
+your copy keeps it until you remove it.
+* Entries you removed stay removed until you manually add them back to the list or kill them in game.
+* Anything you kill that isn't on the list is added automatically.
 
-| Rank | Percent | | Rank | Percent |
-|---|---|---|---|---|
-| Cabbage | 0% | | Rune (t) | 66% |
-| Wood | 1% | | Dragon | 74% |
-| Bronze | 2% | | Dragon (t) | 82% |
-| Bronze (t) | 3% | | Gilded | 90% |
-| Iron | 5% | | Third Age | 100% |
-| Iron (t) | 8% | | | |
-| Steel | 11% | | | |
-| Steel (t) | 15% | | | |
-| Black | 19% | | | |
-| Black (t) | 24% | | | |
-| Mithril | 30% | | | |
-| Mithril (t) | 36% | | | |
-| Adamant | 43% | | | |
-| Adamant (t) | 50% | | | |
-| Rune | 58% | | | |
+## Trading cards
 
-- **Panel:** your current rank's trophy and ribbon sit in the top right of the
-  panel, with the word "Rank" under it. Clicking it opens the Trophy case.
-- **Trophy case:** the Trophy case button opens a separate window (it doesn't
-  block the game) showing all 20 trophies. Earned ones are in color, your
-  current one has a gold border, and the rest are greyed out with the percent
-  and number of monsters they need. The top shows your progress and how many
-  more monsters the next trophy needs.
-- **New rank:** when a kill (or marking a monster done) earns a rank, a banner
-  with the trophy appears, plus a chat message and the same sound as a new
-  entry. It never fires on login, import, a list refresh or Reset ranks.
-- **Reset ranks:** a button in the Trophy case window. It sends your rank back
-  to Cabbage and then gives you the rank your current progress earns.
-- **Settings:** Rank banner, Rank chat message, and Show rank trophy in panel
-  (turn it off to hide the corner trophy; ranks are still earned and the
-  Trophy case button still works).
-- **Safeguard:** ranks are only awarded once the list has at least 500 names,
-  so a missing or broken list can't hand out trophies by mistake.
-- **Your data:** the saved rank is part of each account's log, so it is kept
-  in Export log / Import log (the higher rank wins when merging) and in the
-  safety copy.
+Every new monster you log earns **1 point**, once ever. Monsters you had already
+killed when you installed the plugin, and ones you mark as done, count too.
+Resetting or removing a monster never earns its point a second time.
+A name you add yourself earns its point only once that name appears on the
+official list.
 
-![The Trophy case window next to the Monster Log panel](docs/trophy-case.png)
+* **Starter cards:** every player starts with five free cards: a graded Gem Mint 10
+Giant rat, a Goblin and three random cards from every monster/NPC in the game
+(each random one has the usual 10% chance to come graded). They don't cost any
+points, and they add five to the total cards you can collect. If you already own
+the Giant rat or Goblin, you aren't given it again.
+* **5 points = 1 draw of a random card** of a monster/NPC you don't own yet, picked from every
+monster/NPC in the game. Press **Draw a card** in the Trading cards window.
+* Turn on **Draw green logged monsters only** in the settings to draw only
+cards of green logged monsters. The Trading cards window says
+"Drawing from: green logged monsters only" while it is on. You can switch it on
+or off any time, and cards you already own stay yours.
+* **Trade** in a card for a new one up to 10 times a day: choose a card to trade in, get 5 points back and draw a
+new card (from the same pool, so it follows the green-only setting if enabled). You can't get the same card back in that trade, and you never get duplicates already in your collection. A card you trade in goes back in the pool, so you can draw or trade for it again later.
+* Open **Trading cards** in the panel to see **Death's Card Collection**, a card binder
+in the same style as the Monster Log book. It starts shut (stamped "Property of
+Death", with a note asking for it back) and opens by itself after 12 seconds,
+or click the cover, or press **Open log**. Inside are nine cards on each parchment page, three across and three down, with two pages side by side (one page if the window is narrow).
+Empty slots show the back of a card: Death holding the Monster Log. Turn pages
+with **First page**, **Back**, **Next** and **Last page**, the arrow keys or the
+mouse wheel, or type a page number and press Go. The binder has room for every
+card you can earn, and it grows as monsters/NPCs are added to the game. Click a card
+to enlarge it, and use **Sort by** to order the cards by name, combat level,
+kills, hitpoints or max hit.
+
+![Death's Card Collection, closed](docs/card-binder-closed.png)
+
+![Death's Card Collection, open, with a graded card enlarged](docs/card-binder-open.png)
+
+* Each card shows the monster's name, picture and hitpoints, its combat level and
+max hit (the highest if it has several forms), its examine text, and your
+kill count. A monster with no combat level shows "Combat level N/A".
+
+![A Goblin trading card](docs/trading-card.png)
+
+* Card frames are colored by combat level, with gold stars out of five: bronze (0-49) has one star, amethyst (50-99) two, ruby
+(100-199) three and gold (200-350) four. Empty star outlines show the missing ones. Gold cards have a
+gold foil shine. Cards above combat level 350 are rainbow holo cards with all five stars.
+* The plugin's side panel, windows, menus and pop-ups use a stone-and-parchment look inspired by the game's own interface,
+drawn in code with no game artwork.
+* **Graded cards:** every card you draw or trade for has a 10% chance to come
+**graded**: a Gem Mint 10 in a clear protective case, with a grading label across
+the top (the year you drew it, a collector number, the card's name and color,
+a barcode, a certificate number and four subgrades, all 10). The card inside
+keeps its own color. A graded card stays graded until you trade it in.
+
+![A graded Gem Mint 10 card](docs/graded-card.png)
+
+* Cards live only on your computer. There is no trading with other players at this time.
 
 ## Settings
-- Play sound, and a Sound choice (Low Alchemy, Magic tree shimmer or Unique
-  drop). These are the game's own sound effects, so they follow your in-game
-  sound effect volume.
-- New-entry banner on or off, and how long it stays (2-10 seconds). Hold Alt
-  and drag it to move it.
-- Chat message on a new kill.
-- Rank banner, Rank chat message, and Show rank trophy in panel.
-- **Download monster list** (off by default): once a week, checks the OSRS Wiki
-  for new monsters and adds them. See Network use below.
+
+* Play sound, and a Sound choice (Low Alchemy, Magic tree shimmer or Unique
+drop). These are the game's own sound effects, so they follow your in-game
+sound effect volume.
+* New-entry banner on or off, and how long it stays (2-10 seconds). Hold Alt
+and drag it to move it.
+* Chat message on a new kill.
+* **Download monster list** (on by default): once a week, checks the OSRS Wiki
+for new monsters and adds them. You can turn it off. See Network use below.
+* **Download card pictures** (on by default, and you can turn it off).
+* **Card chat message**, **Card draw animation** and **Draw green logged monsters only**.
+
+![Monster Log settings in RuneLite](docs/settings.png)
+
 
 ## Network use
-Nothing is sent anywhere unless you turn on **Download monster list**. With it
-off, the plugin uses only the starter list that comes with it and your saved
-list. With it on, the plugin contacts the OSRS Wiki
-(oldschool.runescape.wiki) to look up new monster names. The wiki's server can
-see your IP address. No account, character or game data is sent.
+
+The plugin makes two kinds of requests, both only to the OSRS Wiki
+(oldschool.runescape.wiki), and each has its own setting you can turn off.
+**Download monster list** is on by default: about once a week the plugin looks up
+new monster/NPC names. With it off, the plugin uses only the starter list that comes
+with it and your saved list. The wiki's server can see your IP address. No
+account, character or game data is sent.
+
+**Download card pictures** is also on by default. It can be turned off. When on, the
+plugin fetches a card's picture, combat level, hitpoints, max hit and examine text from the OSRS Wiki the first time it is shown and
+saves them on your computer, so each is downloaded once and only checked
+again after about 60 days, in case the wiki has changed (the saved copy shows
+in the meantime). Turn it off and
+cards use a plain placeholder picture and show no stats.
 
 ## Your data
-- Each OSRS account has its own log (kills, monsters you removed, monsters you
-  added). It is stored in RuneLite's per-account settings.
-- A few seconds after a change, a safety copy is saved in the plugin's own
-  data folder inside your RuneLite folder. If your settings are ever
-  empty or unreadable, the log is restored from it.
-- Export log and Import log (under More...) save and load a backup file.
-  Import merges: nothing is removed, and the higher kill count and rank win.
-- If you aren't logged in yet, the panel asks you to log in, since the log
-  belongs to an account.
+
+* Each OSRS account has its own log (kills, monsters you removed, monsters you
+added). It is stored in RuneLite's per-account settings.
+* A few seconds after a change, a safety copy is saved in the plugin's own
+data folder inside your RuneLite folder. If your settings are ever empty,
+unreadable or older than that copy (for example after RuneLite crashed or was
+closed suddenly), the log is restored from it. Nothing is removed, and the
+higher kill count wins.
+* Which postcards you have read is saved in RuneLite's settings, for all your
+accounts together.
+* Export log and Import log (under More...) save and load a backup file.
+Import merges: nothing is removed, and the higher kill count wins.
+* If you aren't logged in yet, the panel asks you to log in, since the log
+belongs to an account.
 
 ## Contributing
+
 Building and running the plugin yourself is covered in
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
