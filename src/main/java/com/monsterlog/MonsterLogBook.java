@@ -41,11 +41,13 @@ final class MonsterLogBook extends JPanel
 	{
 		final String name;
 		final int count;
+		final long loot;
 
-		Entry(String name, int count)
+		Entry(String name, int count, long loot)
 		{
 			this.name = name;
 			this.count = count;
+			this.loot = loot;
 		}
 	}
 
@@ -130,6 +132,8 @@ final class MonsterLogBook extends JPanel
 	private static final Color DONE_INK = new Color(24, 112, 32);
 	private static final Color TODO_INK = new Color(165, 35, 30);
 	static final Color BROWN_INK = new Color(72, 54, 34);
+	// Dark gold for loot values, readable on the parchment.
+	private static final Color LOOT_INK = new Color(140, 88, 8);
 	static final Color LETTER_INK = new Color(120, 30, 20);
 	private static final Color BAR_DONE = new Color(60, 150, 60);
 	private static final Color BAR_TODO = new Color(185, 70, 60);
@@ -1980,8 +1984,21 @@ final class MonsterLogBook extends JPanel
 		int countRight = w - 30;
 		String count = done ? NumberFormat.getIntegerInstance().format(e.count) + (e.count == 1 ? " kill" : " kills") : "";
 		int countW = fm.stringWidth(count);
+
+		// Loot sits in its own column, lined up left of the widest usual kill count.
+		String lootText = done && e.loot > 0 ? MonsterLogPanel.gp(e.loot) : "";
+		int lootRight = countRight - fm.stringWidth("9,999 kills") - 14;
+		int nameRoom = lootText.isEmpty() ? countRight - nameX - (countW > 0 ? countW + 10 : 0)
+			: lootRight - fm.stringWidth(lootText) - nameX - 10;
+
 		g.setColor(done ? DONE_INK : TODO_INK);
-		g.drawString(fit(e.name, fm, countRight - nameX - (countW > 0 ? countW + 10 : 0)), nameX, baseline);
+		g.drawString(fit(e.name, fm, nameRoom), nameX, baseline);
+
+		if (!lootText.isEmpty())
+		{
+			g.setColor(LOOT_INK);
+			g.drawString(lootText, lootRight - fm.stringWidth(lootText), baseline);
+		}
 
 		if (!count.isEmpty())
 		{

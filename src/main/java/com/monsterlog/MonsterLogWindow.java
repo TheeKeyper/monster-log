@@ -76,11 +76,13 @@ final class MonsterLogWindow extends JDialog
 	{
 		final String name;
 		final int count;
+		final long loot;
 
-		Row(String name, int count)
+		Row(String name, int count, long loot)
 		{
 			this.name = name;
 			this.count = count;
+			this.loot = loot;
 		}
 	}
 
@@ -91,6 +93,7 @@ final class MonsterLogWindow extends JDialog
 	private final MonsterLogBook book;
 
 	private final JLabel summary = new JLabel();
+	private final JLabel lootSummary = new JLabel();
 	private final MonsterLogPanel.ProgressBar totalBar = new MonsterLogPanel.ProgressBar();
 
 	private boolean searchFocused = false;
@@ -158,6 +161,9 @@ final class MonsterLogWindow extends JDialog
 	private Set<String> masterList;
 	private Map<String, Integer> killCounts;
 	private Map<String, Long> doneAt;
+	private Map<String, Long> loot;
+	// Loot value per letter, worked out in refresh().
+	private long[] groupLoot = new long[0];
 	private boolean loggedIn = false;
 
 	MonsterLogWindow(Window owner, MonsterLogPanel panel)
@@ -181,6 +187,8 @@ final class MonsterLogWindow extends JDialog
 		title.setFont(title.getFont().deriveFont(Font.BOLD, 32f));
 		summary.setForeground(OsrsStyle.WHITE);
 		summary.setFont(summary.getFont().deriveFont(Font.BOLD, 32f));
+		lootSummary.setForeground(OsrsStyle.ORANGE);
+		lootSummary.setFont(lootSummary.getFont().deriveFont(Font.BOLD, 24f));
 
 		addButton.setToolTipText("Add a monster or NPC that isn't on the list");
 		addButton.addActionListener(e -> panel.promptAdd());
@@ -200,7 +208,14 @@ final class MonsterLogWindow extends JDialog
 		JPanel titleRow = new JPanel(new BorderLayout(14, 0));
 		titleRow.setOpaque(false);
 		titleRow.add(title, BorderLayout.WEST);
-		titleRow.add(summary, BorderLayout.CENTER);
+		// The done count, then the total loot value, lined up on the same baseline.
+		FlowLayout countsLayout = new FlowLayout(FlowLayout.LEFT, 24, 0);
+		countsLayout.setAlignOnBaseline(true);
+		JPanel counts = new JPanel(countsLayout);
+		counts.setOpaque(false);
+		counts.add(summary);
+		counts.add(lootSummary);
+		titleRow.add(counts, BorderLayout.CENTER);
 		titleRow.add(buttons, BorderLayout.EAST);
 
 		JPanel head = new JPanel(new BorderLayout(0, 6));
@@ -556,12 +571,14 @@ final class MonsterLogWindow extends JDialog
 	}
 
 	/** Refreshes everything from the current list and kill counts. Call on the Swing thread. */
-	void setData(Set<String> masterList, Map<String, Integer> killCounts, boolean loggedIn, Map<String, Long> doneAt)
+	void setData(Set<String> masterList, Map<String, Integer> killCounts, boolean loggedIn, Map<String, Long> doneAt,
+		Map<String, Long> loot)
 	{
 		this.masterList = masterList;
 		this.killCounts = killCounts;
 		this.loggedIn = loggedIn;
 		this.doneAt = doneAt;
+		this.loot = loot;
 		refresh();
 	}
 
@@ -580,6 +597,8 @@ final class MonsterLogWindow extends JDialog
 		int n = groups.size();
 		int[] realDone = new int[n];
 		int[] realTotal = new int[n];
+		groupLoot = new long[n];
+		long allLoot = 0;
 
 		for (List<Row> group : groups)
 		{
@@ -608,8 +627,12 @@ final class MonsterLogWindow extends JDialog
 				Integer count = killCounts.get(name);
 				boolean isDone = count != null;
 				int g = MonsterLogPanel.groupIndex(name);
+				Long gpValue = loot == null ? null : loot.get(name);
+				long lootValue = gpValue == null ? 0 : gpValue;
 				realTotal[g]++;
 				total++;
+				groupLoot[g] += lootValue;
+				allLoot += lootValue;
 
 				if (isDone)
 				{
@@ -632,7 +655,7 @@ final class MonsterLogWindow extends JDialog
 					continue;
 				}
 
-				groups.get(g).add(new Row(name, count == null ? 0 : count));
+				groups.get(g).add(new Row(name, count == null ? 0 : count, lootValue));
 			}
 		}
 
@@ -640,6 +663,7 @@ final class MonsterLogWindow extends JDialog
 		summary.setText(!loggedIn ? "Log in to use your Monster Log"
 			: nf.format(done) + " / " + nf.format(total) + " done" + (total == 0 ? "" : String.format(" (%.1f%%)", 100.0 * done / total)));
 		totalBar.setFraction(total == 0 ? 0 : (double) done / total);
+		lootSummary.setText(!loggedIn ? "" : "Total loot value  " + MonsterLogPanel.gp(allLoot));
 		doneNow = done;
 		totalNow = total;
 
@@ -681,7 +705,7 @@ final class MonsterLogWindow extends JDialog
 
 		for (Row row : rows)
 		{
-			out.add(new MonsterLogBook.Entry(row.name, row.count));
+			out.add(new MonsterLogBook.Entry(row.name, row.count, row.loot));
 		}
 
 		return out;
@@ -703,6 +727,11 @@ final class MonsterLogWindow extends JDialog
 			}
 
 			String count = filtering ? tab.shown + " shown" : tab.done + " / " + tab.total + " done";
+
+			if (!filtering && groupLoot[i] > 0)
+			{
+				count += "   -   Loot value " + MonsterLogPanel.gp(groupLoot[i]);
+			}
 			out.add(new MonsterLogBook.Section(i, tab.key, count, (double) tab.done / tab.total, entries(group)));
 		}
 

@@ -17,6 +17,9 @@ class LogData
 	// monster name -> kill count
 	Map<String, Integer> kills = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
+	// monster name -> total GE value of the loot it has dropped for you (gp, priced when it dropped). Older logs don't have this.
+	Map<String, Long> loot = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
 	// monster name -> when it first turned green (milliseconds since 1970). Older logs don't have this.
 	Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 

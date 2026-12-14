@@ -34,6 +34,7 @@ public class MonsterLogStorage
 	private static final String KEY_HIDDEN = "hidden";
 	private static final String KEY_CUSTOM = "custom";
 	private static final String KEY_DONE_AT = "doneAt";
+	private static final String KEY_LOOT = "loot";
 	private static final String KEY_RANK = "rank";
 	private static final String KEY_POINTED = "pointed";
 	private static final String KEY_CARDS = "cards";
@@ -149,6 +150,32 @@ public class MonsterLogStorage
 			catch (JsonParseException e)
 			{
 				stash(KEY_DONE_AT, doneAtJson);
+			}
+		}
+
+		// Loot values are a nice extra too: if they can't be read, the rest still loads.
+		String lootJson = get(KEY_LOOT);
+
+		if (lootJson != null)
+		{
+			try
+			{
+				Map<String, Long> loaded = gson.fromJson(lootJson, TIMES_TYPE);
+
+				if (loaded != null)
+				{
+					for (Map.Entry<String, Long> entry : loaded.entrySet())
+					{
+						if (entry.getValue() != null && entry.getValue() > 0)
+						{
+							data.loot.put(entry.getKey(), entry.getValue());
+						}
+					}
+				}
+			}
+			catch (JsonParseException e)
+			{
+				stash(KEY_LOOT, lootJson);
 			}
 		}
 
@@ -305,6 +332,7 @@ public class MonsterLogStorage
 		set(KEY_SAVED_AT, String.valueOf(data.savedAt));
 		set(KEY_KILLS, gson.toJson(data.kills));
 		set(KEY_DONE_AT, gson.toJson(data.doneAt));
+		set(KEY_LOOT, gson.toJson(data.loot));
 		set(KEY_RANK, String.valueOf(Rank.clamp(data.rank)));
 		set(KEY_POINTED, gson.toJson(data.pointed));
 		set(KEY_CARDS, gson.toJson(data.cards));
@@ -445,6 +473,18 @@ public class MonsterLogStorage
 				if (entry.getValue() != null)
 				{
 					into.graded.putIfAbsent(entry.getKey(), entry.getValue());
+				}
+			}
+		}
+
+		// Loot totals only grow, so the higher one wins.
+		if (from.loot != null)
+		{
+			for (Map.Entry<String, Long> entry : from.loot.entrySet())
+			{
+				if (entry.getValue() != null && entry.getValue() > 0)
+				{
+					into.loot.merge(entry.getKey(), entry.getValue(), Math::max);
 				}
 			}
 		}

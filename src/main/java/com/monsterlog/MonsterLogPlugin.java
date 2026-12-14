@@ -21,16 +21,25 @@ import net.runelite.api.Actor;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.HitsplatApplied;
+import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
+import net.runelite.api.events.NpcSpawned;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
 import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.events.NpcLootReceived;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.game.ItemStack;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.eventbus.Subscribe;
@@ -73,6 +82,12 @@ public class MonsterLogPlugin extends Plugin
 	private MonsterLogOverlay overlay;
 
 	@Inject
+	private MonsterLogTileOverlay tileOverlay;
+
+	@Inject
+	private ItemManager itemManager;
+
+	@Inject
 	private MonsterListService monsterListService;
 
 	@Inject
@@ -95,6 +110,9 @@ public class MonsterLogPlugin extends Plugin
 	// The current OSRS account's data.
 	private final Map<String, Integer> killCounts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
+	// Total GE value of the loot each monster has dropped for you (gp, priced when it dropped).
+	private final Map<String, Long> loot = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
 	// When each monster first turned green (for the "20 most recent" sort).
 	private final Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	// The highest hidden progress level this account has reached. It is never lost.
@@ -111,6 +129,18 @@ public class MonsterLogPlugin extends Plugin
 
 	// NPCs you've hit. Only these count as your kills. Client thread only.
 	private final Set<NPC> damagedByMe = new HashSet<>();
+
+	// Some monsters never drop loot on the ground, so their kills and loot are worked out from the inventory:
+	// - Harvest a dead sea monster: its loot goes straight into the inventory.
+	// - Catch an impling: a filled jar appears (a kill), or with bare hands its loot appears (a kill and loot).
+	// - Loot an impling jar: the items inside appear (loot for that impling).
+	// After one of those clicks, the next new inventory items for a short while are matched to it. Client thread only.
+	private static final int ACTION_TICKS = 8;
+	private enum Action { HARVEST, CATCH, LOOT_JAR }
+	private Action pendingAction;
+	private String pendingName;
+	private int pendingUntilTick;
+	private final Map<Integer, Integer> pendingBefore = new java.util.HashMap<>();
 
 	private ScheduledFuture<?> dueCheckFuture;
 
@@ -164,6 +194,21 @@ public class MonsterLogPlugin extends Plugin
 
 		clientToolbar.addNavigation(navButton);
 		overlayManager.add(overlay);
+		overlayManager.add(tileOverlay);
+
+		// If the plugin is turned on while already logged in, pick up the NPCs that are already around.
+		clientThread.invokeLater(() ->
+		{
+			tileOverlay.clearNpcs();
+
+			if (client.getGameState() == GameState.LOGGED_IN && client.getTopLevelWorldView() != null)
+			{
+				for (NPC npc : client.getTopLevelWorldView().npcs())
+				{
+					tileOverlay.npcAdded(npc);
+				}
+			}
+		});
 
 		loadAccount();
 
@@ -194,6 +239,9 @@ public class MonsterLogPlugin extends Plugin
 		storage.flushBackups();
 		clientToolbar.removeNavigation(navButton);
 		overlayManager.remove(overlay);
+		overlayManager.remove(tileOverlay);
+		tileOverlay.setUnlogged(java.util.Collections.emptySet());
+		clientThread.invokeLater(tileOverlay::clearNpcs);
 		overlay.clear();
 
 		if (panel != null)
@@ -226,6 +274,20 @@ public class MonsterLogPlugin extends Plugin
 	public void onNpcDespawned(NpcDespawned event)
 	{
 		damagedByMe.remove(event.getNpc());
+		tileOverlay.npcRemoved(event.getNpc());
+	}
+
+	// The ground circles keep their own list of nearby NPCs, so they never have to look through all of them.
+	@Subscribe
+	public void onNpcSpawned(NpcSpawned event)
+	{
+		tileOverlay.npcAdded(event.getNpc());
+	}
+
+	@Subscribe
+	public void onNpcChanged(NpcChanged event)
+	{
+		tileOverlay.npcAdded(event.getNpc());
 	}
 
 	@Subscribe
@@ -236,6 +298,8 @@ public class MonsterLogPlugin extends Plugin
 		if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
 		{
 			damagedByMe.clear();
+			pendingAction = null;
+			tileOverlay.clearNpcs();
 			executor.execute(storage::flushBackups);
 		}
 	}
@@ -272,6 +336,188 @@ public class MonsterLogPlugin extends Plugin
 		SwingUtilities.invokeLater(() -> recordKill(name));
 	}
 
+	// Loot from a monster you killed: add its GE value to that monster's total. RuneLite only sends this
+	// for your own kills. Prices are looked up here, on the client thread, when the loot drops.
+	@Subscribe
+	public void onNpcLootReceived(NpcLootReceived event)
+	{
+		NPC npc = event.getNpc();
+		String name = npc == null ? "" : NameUtil.normalize(npc.getName());
+
+		if (name.isEmpty() || name.equals("null"))
+		{
+			return;
+		}
+
+		long value = 0;
+
+		for (ItemStack item : event.getItems())
+		{
+			int id = itemManager.canonicalize(item.getId());
+			value += (long) itemManager.getItemPrice(id) * item.getQuantity();
+		}
+
+		if (value > 0)
+		{
+			long gp = value;
+			SwingUtilities.invokeLater(() -> recordLoot(name, gp));
+		}
+	}
+
+	// Remember a Harvest, Catch or Loot click, and what the inventory held before anything arrives.
+	@Subscribe
+	public void onMenuOptionClicked(MenuOptionClicked event)
+	{
+		String option = NameUtil.normalize(event.getMenuOption());
+		Action action = null;
+		String name = "";
+
+		if ("Harvest".equalsIgnoreCase(option) || "Catch".equalsIgnoreCase(option))
+		{
+			// Only monsters: farming patches and other things you can harvest are not NPCs.
+			NPC npc = event.getMenuEntry().getNpc();
+			name = npc == null ? "" : NameUtil.normalize(npc.getName());
+
+			if ("Harvest".equalsIgnoreCase(option))
+			{
+				action = Action.HARVEST;
+			}
+			// Catch counts only for implings, so butterflies and the like don't end up on the log.
+			else if (name.toLowerCase(Locale.ROOT).endsWith("impling"))
+			{
+				action = Action.CATCH;
+			}
+		}
+		else if ("Loot".equalsIgnoreCase(option) && event.getItemId() > 0)
+		{
+			// "Gourmet impling jar" is loot for "Gourmet impling".
+			String item = NameUtil.normalize(itemManager.getItemComposition(event.getItemId()).getName());
+
+			if (isFilledImplingJar(item))
+			{
+				action = Action.LOOT_JAR;
+				name = item.substring(0, item.length() - " jar".length());
+			}
+		}
+
+		if (action == null || name.isEmpty() || name.equals("null"))
+		{
+			return;
+		}
+
+		pendingAction = action;
+		pendingName = name;
+		pendingUntilTick = client.getTickCount() + ACTION_TICKS;
+		pendingBefore.clear();
+		pendingBefore.putAll(inventoryCounts());
+	}
+
+	/** A jar with an impling in it, like "Gourmet impling jar" (not the empty "Impling jar"). */
+	private static boolean isFilledImplingJar(String itemName)
+	{
+		String lower = itemName.toLowerCase(Locale.ROOT);
+		return lower.endsWith(" impling jar");
+	}
+
+	// The new items arriving in the inventory after a Harvest, Catch or Loot click.
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged event)
+	{
+		if (pendingAction == null || event.getContainerId() != net.runelite.api.gameval.InventoryID.INV)
+		{
+			return;
+		}
+
+		if (client.getTickCount() > pendingUntilTick)
+		{
+			pendingAction = null;
+			return;
+		}
+
+		Map<Integer, Integer> now = inventoryCounts();
+		long value = 0;
+		boolean gotJar = false;
+		boolean gotAnything = false;
+
+		for (Map.Entry<Integer, Integer> entry : now.entrySet())
+		{
+			int added = entry.getValue() - pendingBefore.getOrDefault(entry.getKey(), 0);
+
+			if (added <= 0)
+			{
+				continue;
+			}
+
+			String itemName = NameUtil.normalize(itemManager.getItemComposition(entry.getKey()).getName());
+
+			// A caught impling's jar isn't loot. The empty jar some loots hand back isn't counted either.
+			if (isFilledImplingJar(itemName))
+			{
+				gotJar = true;
+				gotAnything = true;
+				continue;
+			}
+
+			if ("Impling jar".equalsIgnoreCase(itemName))
+			{
+				continue;
+			}
+
+			gotAnything = true;
+			value += (long) itemManager.getItemPrice(entry.getKey()) * added;
+		}
+
+		// Nothing new yet (for example, food was eaten): keep waiting.
+		if (!gotAnything)
+		{
+			pendingBefore.clear();
+			pendingBefore.putAll(now);
+			return;
+		}
+
+		Action action = pendingAction;
+		String name = pendingName;
+		long gp = value;
+		pendingAction = null;
+
+		// A catch is a kill: into a jar, or with bare hands (when the loot comes out at once).
+		boolean kill = action == Action.CATCH;
+		boolean loot = gp > 0 && !(action == Action.CATCH && gotJar);
+
+		SwingUtilities.invokeLater(() ->
+		{
+			if (kill)
+			{
+				recordKill(name);
+			}
+
+			if (loot)
+			{
+				recordLoot(name, gp);
+			}
+		});
+	}
+
+	/** Item id (unnoted) to how many are in the inventory. Client thread only. */
+	private Map<Integer, Integer> inventoryCounts()
+	{
+		Map<Integer, Integer> counts = new java.util.HashMap<>();
+		ItemContainer inventory = client.getItemContainer(net.runelite.api.gameval.InventoryID.INV);
+
+		if (inventory != null)
+		{
+			for (Item item : inventory.getItems())
+			{
+				if (item.getId() > 0 && item.getQuantity() > 0)
+				{
+					counts.merge(itemManager.canonicalize(item.getId()), item.getQuantity(), Integer::sum);
+				}
+			}
+		}
+
+		return counts;
+	}
+
 	// Picking a sound in the settings plays a preview of it.
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
@@ -306,6 +552,7 @@ public class MonsterLogPlugin extends Plugin
 	{
 		killCounts.clear();
 		doneAt.clear();
+		loot.clear();
 		custom.clear();
 		hidden.clear();
 		rankReached = 0;
@@ -318,6 +565,7 @@ public class MonsterLogPlugin extends Plugin
 			LogData data = normalized(storage.load());
 			killCounts.putAll(data.kills);
 			doneAt.putAll(data.doneAt);
+			loot.putAll(data.loot);
 			custom.addAll(data.custom);
 			hidden.addAll(data.hidden);
 			rankReached = data.rank;
@@ -454,6 +702,19 @@ public class MonsterLogPlugin extends Plugin
 	// ---- Manual edits (called from the panel on the Swing thread) ----
 
 	/** Adds a monster or NPC by hand, or restores one you removed earlier. */
+	/** Adds loot value to a monster's total. Call on the Swing thread. */
+	private void recordLoot(String rawName, long gp)
+	{
+		if (!loggedIn)
+		{
+			return;
+		}
+
+		loot.merge(canonical(rawName), gp, Long::sum);
+		persist();
+		refreshPanel();
+	}
+
 	public void addMonster(String name)
 	{
 		name = NameUtil.normalize(name);
@@ -488,6 +749,7 @@ public class MonsterLogPlugin extends Plugin
 		custom.remove(name);
 		killCounts.remove(name);
 		doneAt.remove(name);
+		loot.remove(name);
 		hidden.add(name);
 
 		rebuildMaster();
@@ -517,8 +779,10 @@ public class MonsterLogPlugin extends Plugin
 		}
 		else
 		{
+			// Reset kills starts the monster over, loot total included.
 			killCounts.remove(name);
 			doneAt.remove(name);
+			loot.remove(name);
 		}
 
 		// Turned from red to green by hand: the normal banner and sound, like a new kill.
@@ -561,6 +825,8 @@ public class MonsterLogPlugin extends Plugin
 		killCounts.putAll(merged.kills);
 		doneAt.clear();
 		doneAt.putAll(merged.doneAt);
+		loot.clear();
+		loot.putAll(merged.loot);
 		custom.clear();
 		custom.addAll(merged.custom);
 		hidden.clear();
@@ -765,6 +1031,19 @@ public class MonsterLogPlugin extends Plugin
 			}
 		}
 
+		if (in.loot != null)
+		{
+			for (Map.Entry<String, Long> entry : in.loot.entrySet())
+			{
+				String name = NameUtil.normalize(entry.getKey());
+
+				if (!name.isEmpty() && entry.getValue() != null && entry.getValue() > 0)
+				{
+					out.loot.merge(name, entry.getValue(), Long::sum);
+				}
+			}
+		}
+
 		if (in.kills != null)
 		{
 			for (Map.Entry<String, Integer> entry : in.kills.entrySet())
@@ -811,6 +1090,7 @@ public class MonsterLogPlugin extends Plugin
 	{
 		LogData data = new LogData();
 		data.kills.putAll(killCounts);
+		data.loot.putAll(loot);
 		data.rank = rankReached;
 		data.pointed.addAll(cardBook.pointed);
 		data.cards.addAll(cardBook.cards);
@@ -848,13 +1128,37 @@ public class MonsterLogPlugin extends Plugin
 	{
 		updateRank();
 		awardCardPoints();
+		updateTileMarks();
 
 		if (panel != null)
 		{
 			panel.refreshCards();
+			panel.setLoot(loot);
 			panel.rebuild(masterList, killCounts, doneAt);
 			panel.setProgress(killCounts.size(), listSize());
 		}
+	}
+
+	/**
+	 * Tells the ground-circle overlay which monsters are still red: on the list but not green logged.
+	 * Names are lower case so the game's capital letters don't matter. Nothing is circled when logged out.
+	 */
+	private void updateTileMarks()
+	{
+		Set<String> red = new HashSet<>();
+
+		if (loggedIn)
+		{
+			for (String name : masterList)
+			{
+				if (!killCounts.containsKey(name))
+				{
+					red.add(name.toLowerCase(Locale.ROOT));
+				}
+			}
+		}
+
+		tileOverlay.setUnlogged(java.util.Collections.unmodifiableSet(red));
 	}
 
 	// ---- Cards ----

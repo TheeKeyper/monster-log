@@ -13,11 +13,19 @@ aren't on the list. It's called **Monster Log** when you search for it in RuneLi
 * Shows every killable monster/NPC in a side panel: names on the list are red until you kill that monster/NPC, then turn green
 with a kill count after.
 * Pops up a banner, like the collection log, and plays a sound the first time you kill a new monster. It can also post a chat message.
+* Adds up the Grand Exchange value of the loot each monster drops for you, with a total for
+your whole log, including loot from Harvesting sea monsters and from looting impling jars. Values
+are priced when the loot drops and start counting from the update that added them. Click
+**click to switch** above the side panel list to show loot values instead of kill counts.
+* Catching an impling (in a jar or with bare hands) counts as a kill of that impling.
+* Draws a thin colored circle on the ground under monsters/NPCs you haven't green logged yet, so you can spot new ones in game. Green logged monsters show nothing.
 * Earns trading cards of any killable monster/NPC in the game as you log new ones (see Trading cards).
 * Brings you postcards from Death with lore, updates and news about the Monster Log.
 * Keeps a separate log for each of your OSRS accounts.
 
 ![The new entry banner](docs/new-entry-banner.png)
+
+![Red circles under monsters you haven't logged yet](docs/ground-circles.png)
 
 
 ## Using it
@@ -25,8 +33,8 @@ with a kill count after.
 * **Overview:** click the book logo or the title at the top of the panel to open
 a window with your progress, how many monsters are done and to do, your
 total kills, the card points and trading cards you have earned, how many
-cards you have traded, and your 10
-highest kill counts.
+cards you have traded, your total loot value, and your top 10 monsters, sorted
+by Most kills or Most loot.
 
 ![The Overview window](docs/overview.png)
 
@@ -34,7 +42,7 @@ highest kill counts.
 choose a sort: A to Z (in letter groups), Most, Least or Recent.
 * **Right-click an entry:** Mark as done (or Reset kills), Open wiki page, View
 trading card (a preview of that monster's card, even if you don't own it),
-Set kill count..., or Remove from list.
+Set kill count..., or Remove from list. Reset kills also clears that monster's loot total.
 * **Death's Monster Log:** the big button at the top opens a bigger window with
 your monsters written in a purple book called Death's Monster Log. The book starts shut, with a note from
 Death taped to the cover, and opens by itself after 12 seconds (or click the
@@ -50,7 +58,7 @@ pages show a faded picture of Death, and the pages carry the odd old bloodstain.
 
 ![Death's Monster Log, closed](docs/log-book-closed.png)
 
-![Death's Monster Log, open on the A pages](docs/log-book-open.png)
+![Death's Monster Log, open on the B pages, with a loot value](docs/log-book-open.png)
 
 * **Postcards from Death:** the button under it opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, the button says how many, like "Postcards from
 Death (1)", and the unread ones are marked New. Pick a postcard on the left to
@@ -151,6 +159,11 @@ sound effect volume.
 * New-entry banner on or off, and how long it stays (2-10 seconds). Hold Alt
 and drag it to move it.
 * Chat message on a new kill.
+* **Circle unlogged monsters** (on by default): a thin circle under monsters/NPCs
+that aren't green logged yet. Pick the **Circle color** (Red, Purple, Blue, Green, Yellow,
+White or Black) and the
+**Circle brightness** (1 faintest to 5 brightest) and **Circle thickness**
+(1 thinnest to 5 thickest), and turn on **Fill circle** for a very faint fill.
 * **Download monster list** (on by default): once a week, checks the OSRS Wiki
 for new monsters and adds them. You can turn it off. See Network use below.
 * **Download card pictures** (on by default, and you can turn it off).
@@ -177,8 +190,8 @@ cards use a plain placeholder picture and show no stats.
 
 ## Your data
 
-* Each OSRS account has its own log (kills, monsters you removed, monsters you
-added). It is stored in RuneLite's per-account settings.
+* Each OSRS account has its own log (kills, loot totals, monsters you removed,
+monsters you added). It is stored in RuneLite's per-account settings.
 * A few seconds after a change, a safety copy is saved in the plugin's own
 data folder inside your RuneLite folder. If your settings are ever empty,
 unreadable or older than that copy (for example after RuneLite crashed or was

@@ -112,6 +112,9 @@ class MonsterLogPanel extends PluginPanel
 
 	private final JLabel summaryLabel = new JLabel();
 	private final ProgressBar summaryBar = new ProgressBar();
+	private final JLabel lootSummary = new JLabel(" ");
+	private final EntryRenderer renderer = new EntryRenderer();
+	private final JLabel valueColumn = new JLabel("Kills", SwingConstants.RIGHT);
 	// True while the search box is clicked into; the grey hint hides then.
 	private boolean searchFocused = false;
 
@@ -181,6 +184,8 @@ class MonsterLogPanel extends PluginPanel
 	private Map<String, Integer> killCounts;
 	// When each monster first turned green; used by "20 most recent".
 	private Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	// Total GE value of the loot each monster has dropped (gp).
+	private Map<String, Long> loot = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
 	/** The logo picture shrunk smoothly to the size wanted (the file is bigger so it stays sharp). */
 	static ImageIcon scaledIcon(java.net.URL url, int w, int h)
@@ -228,6 +233,8 @@ class MonsterLogPanel extends PluginPanel
 
 		summaryLabel.setForeground(Color.WHITE);
 		summaryLabel.setHorizontalAlignment(SwingConstants.CENTER);
+		lootSummary.setForeground(OsrsStyle.ORANGE);
+		lootSummary.setHorizontalAlignment(SwingConstants.CENTER);
 
 		filterField.setToolTipText("Filter by monster name");
 		filterField.addFocusListener(new FocusAdapter()
@@ -462,7 +469,8 @@ class MonsterLogPanel extends PluginPanel
 		summaryBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		summaryBox.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
 		summaryBox.add(summaryLabel, BorderLayout.NORTH);
-		summaryBox.add(summaryBar, BorderLayout.SOUTH);
+		summaryBox.add(summaryBar, BorderLayout.CENTER);
+		summaryBox.add(lootSummary, BorderLayout.SOUTH);
 
 		// The plugin's book logo centered on top, the name on one line under it, and a gold line under that.
 		JLabel titleLabel = new JLabel("Death's Monster Log", SwingConstants.CENTER)
@@ -603,7 +611,7 @@ class MonsterLogPanel extends PluginPanel
 		OsrsStyle.styleMenu(rowMenu);
 		OsrsStyle.styleMenu(moreMenu);
 
-		list.setCellRenderer(new EntryRenderer());
+		list.setCellRenderer(renderer);
 		list.setFixedCellHeight(26);
 		list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 		list.setBackground(OsrsStyle.WELL);
@@ -650,6 +658,50 @@ class MonsterLogPanel extends PluginPanel
 		OsrsStyle.onStone(center);
 		OsrsStyle.styleButtons(header, null, 6, 1);
 		OsrsStyle.styleButtons(center, null, 4, 8);
+
+		// Column names over the list. Click the right one to switch the numbers between Kills and Loot value.
+		JPanel columns = new JPanel(new BorderLayout());
+		columns.setOpaque(true);
+		columns.setBackground(OsrsStyle.DARK);
+		columns.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 8));
+		JLabel nameColumn = new JLabel("Name");
+		nameColumn.setForeground(OsrsStyle.TEXT);
+		valueColumn.setForeground(OsrsStyle.TEXT);
+		valueColumn.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+		// Looks like a small button, since it can be clicked.
+		valueColumn.setOpaque(true);
+		valueColumn.setBackground(OsrsStyle.BUTTON);
+		valueColumn.setBorder(BorderFactory.createCompoundBorder(
+			BorderFactory.createLineBorder(OsrsStyle.OUTLINE), BorderFactory.createEmptyBorder(0, 6, 0, 6)));
+		valueColumn.setToolTipText("Click to switch between Kills and Loot value");
+		valueColumn.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mouseClicked(MouseEvent e)
+			{
+				setShowLoot(!renderer.showLoot);
+			}
+		});
+		// A faded hint beside the button, so players know it can be clicked. Clicking it switches too.
+		JLabel switchHint = new JLabel("click to switch");
+		switchHint.setForeground(OsrsStyle.TEXT_OFF);
+		switchHint.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+		switchHint.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mouseClicked(MouseEvent e)
+			{
+				setShowLoot(!renderer.showLoot);
+			}
+		});
+		JPanel switchBox = new JPanel(new BorderLayout(6, 0));
+		switchBox.setOpaque(false);
+		switchBox.add(switchHint, BorderLayout.CENTER);
+		switchBox.add(valueColumn, BorderLayout.EAST);
+		columns.add(nameColumn, BorderLayout.CENTER);
+		columns.add(switchBox, BorderLayout.EAST);
+		scrollPane.setColumnHeaderView(columns);
+		setShowLoot(false);
 		OsrsStyle.styleField(filterField);
 		OsrsStyle.styleCombo(statusFilter);
 		OsrsStyle.styleCombo(sortChoice);
@@ -686,12 +738,80 @@ class MonsterLogPanel extends PluginPanel
 		updateLogWindow();
 	}
 
+	/** Switches the list's numbers between kill counts and loot values. */
+	private void setShowLoot(boolean showLoot)
+	{
+		renderer.showLoot = showLoot;
+		valueColumn.setText(showLoot ? "Loot value" : "Kills");
+		valueColumn.setForeground(showLoot ? OsrsStyle.ORANGE : OsrsStyle.TEXT);
+		list.repaint();
+	}
+
+	/** The loot totals to show. The plugin calls this before rebuild. */
+	void setLoot(Map<String, Long> loot)
+	{
+		this.loot = loot;
+	}
+
+	private long lootFor(String name)
+	{
+		Long value = loot == null ? null : loot.get(name);
+		return value == null ? 0 : value;
+	}
+
+	private long totalLoot()
+	{
+		long sum = 0;
+
+		if (loot != null)
+		{
+			for (Long value : loot.values())
+			{
+				sum += value == null ? 0 : value;
+			}
+		}
+
+		return sum;
+	}
+
+	/** A gp amount in full, like "84,350 gp". */
+	static String gp(long value)
+	{
+		return NumberFormat.getIntegerInstance().format(value) + " gp";
+	}
+
+	/** A gp amount kept short for narrow spaces, like 312, 6.8K, 84.3K, 312K or 1.2M. */
+	static String shortGp(long value)
+	{
+		if (value < 1_000)
+		{
+			return String.valueOf(value);
+		}
+
+		if (value < 100_000)
+		{
+			return String.format(java.util.Locale.ROOT, "%.1fK", value / 1_000.0);
+		}
+
+		if (value < 1_000_000)
+		{
+			return (value / 1_000) + "K";
+		}
+
+		if (value < 1_000_000_000)
+		{
+			return String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0);
+		}
+
+		return String.format(java.util.Locale.ROOT, "%.1fB", value / 1_000_000_000.0);
+	}
+
 	/** Keeps the big Monster Log window in step with the list, if it is open. */
 	private void updateLogWindow()
 	{
 		if (logWindow != null)
 		{
-			logWindow.setData(masterList, killCounts, loggedIn, doneAt);
+			logWindow.setData(masterList, killCounts, loggedIn, doneAt, loot);
 		}
 	}
 
@@ -725,7 +845,7 @@ class MonsterLogPanel extends PluginPanel
 	{
 		if (overview != null)
 		{
-			overview.update(progressDone, progressTotal, killCounts, plugin.cardPointsEarned(), plugin.cardCount(), plugin.cardsTraded());
+			overview.update(progressDone, progressTotal, killCounts, loot, plugin.cardPointsEarned(), plugin.cardCount(), plugin.cardsTraded());
 		}
 	}
 
@@ -797,7 +917,7 @@ class MonsterLogPanel extends PluginPanel
 			logWindow.setRefreshing(refreshing);
 		}
 
-		logWindow.setData(masterList, killCounts, loggedIn, doneAt);
+		logWindow.setData(masterList, killCounts, loggedIn, doneAt, loot);
 
 		if (!logWindow.isVisible())
 		{
@@ -1022,6 +1142,7 @@ class MonsterLogPanel extends PluginPanel
 			model.setItems(new ArrayList<>());
 			summaryLabel.setText("Log in to use your Monster Log");
 			summaryBar.setFraction(0);
+			lootSummary.setText(" ");
 			return;
 		}
 
@@ -1081,7 +1202,7 @@ class MonsterLogPanel extends PluginPanel
 			}
 
 			int group = groupIndex(name);
-			groups.get(group).add(new Entry(name, count == null ? 0 : count));
+			groups.get(group).add(new Entry(name, count == null ? 0 : count, lootFor(name)));
 
 			if (done)
 			{
@@ -1186,6 +1307,7 @@ class MonsterLogPanel extends PluginPanel
 		String percent = total == 0 ? "0%" : String.format("%.1f%%", 100.0 * doneCount / total);
 		summaryLabel.setText(format.format(doneCount) + " / " + format.format(total) + " done (" + percent + ")");
 		summaryBar.setFraction(total == 0 ? 0 : (double) doneCount / total);
+		lootSummary.setText("Total loot value: " + gp(totalLoot()));
 	}
 
 	/** A to Z are 0 to 25. Anything that doesn't start with a letter goes last, in Other. */
@@ -1393,20 +1515,22 @@ class MonsterLogPanel extends PluginPanel
 	{
 		final String name;
 		final int count;
+		final long loot;
 		final boolean header;
 		final int groupDone;
 		final int groupTotal;
 		final boolean open;
 
-		Entry(String name, int count)
+		Entry(String name, int count, long loot)
 		{
-			this(name, count, false, 0, 0, false);
+			this(name, count, loot, false, 0, 0, false);
 		}
 
-		private Entry(String name, int count, boolean header, int groupDone, int groupTotal, boolean open)
+		private Entry(String name, int count, long loot, boolean header, int groupDone, int groupTotal, boolean open)
 		{
 			this.name = name;
 			this.count = count;
+			this.loot = loot;
 			this.header = header;
 			this.groupDone = groupDone;
 			this.groupTotal = groupTotal;
@@ -1415,7 +1539,7 @@ class MonsterLogPanel extends PluginPanel
 
 		static Entry header(String key, int done, int total, boolean open)
 		{
-			return new Entry(key, 0, true, done, total, open);
+			return new Entry(key, 0, 0, true, done, total, open);
 		}
 	}
 
@@ -1570,6 +1694,8 @@ class MonsterLogPanel extends PluginPanel
 	{
 		private final JLabel nameLabel = new JLabel();
 		private final JLabel countLabel = new JLabel();
+		// Whether rows show loot values instead of kill counts.
+		boolean showLoot;
 		// For letter rows: how much of the bar under the row is green (0 to 1).
 		private boolean showBar;
 		private double barFraction;
@@ -1642,8 +1768,16 @@ class MonsterLogPanel extends PluginPanel
 			nameLabel.setIcon(done ? CHECK_ICON : NO_CHECK_ICON);
 			nameLabel.setText(entry.name);
 			nameLabel.setForeground(done ? DONE_COLOR : TODO_COLOR);
-			countLabel.setForeground(OsrsStyle.TEXT);
-			countLabel.setText(done ? String.valueOf(entry.count) : "");
+			if (showLoot)
+			{
+				countLabel.setForeground(OsrsStyle.ORANGE);
+				countLabel.setText(entry.loot > 0 ? shortGp(entry.loot) : "");
+			}
+			else
+			{
+				countLabel.setForeground(OsrsStyle.TEXT);
+				countLabel.setText(done ? String.valueOf(entry.count) : "");
+			}
 			return this;
 		}
 	}

@@ -15,6 +15,7 @@ import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -22,7 +23,8 @@ import javax.swing.SwingConstants;
 
 /**
  * A separate window opened from the book icon: how much of the list is done,
- * the done / to do / total kills numbers, and your 10 highest kill counts. Doesn't block the game.
+ * the done / to do / total kills numbers, the total loot value, and your top 10 by kills or by loot.
+ * Doesn't block the game.
  */
 final class OverviewWindow extends JDialog
 {
@@ -40,7 +42,15 @@ final class OverviewWindow extends JDialog
 	private final JLabel pointsNumber = label("", 32f, Font.BOLD, new Color(226, 180, 60));
 	private final JLabel cardsNumber = label("", 32f, Font.BOLD, Color.WHITE);
 	private final JLabel tradedNumber = label("", 32f, Font.BOLD, Color.WHITE);
+	private final JLabel lootNumber = label("", 32f, Font.BOLD, OsrsStyle.ORANGE);
+	private final JLabel lootFrom = label("", 16f, Font.PLAIN, OsrsStyle.TEXT);
+	private final JLabel topTitle = label("Top kills", 16f, Font.BOLD, Color.WHITE);
+	private final JComboBox<String> topSort = new JComboBox<>(new String[] {"Sort: Most kills", "Sort: Most loot"});
 	private final JPanel topRows = new JPanel();
+
+	// The last numbers shown, so switching the top 10 between kills and loot can redraw it.
+	private Map<String, Integer> lastKills;
+	private Map<String, Long> lastLoot;
 
 	OverviewWindow(Window owner)
 	{
@@ -58,6 +68,8 @@ final class OverviewWindow extends JDialog
 		content.add(numbersRow());
 		content.add(Box.createVerticalStrut(8));
 		content.add(cardsRow());
+		content.add(Box.createVerticalStrut(8));
+		content.add(lootCard());
 		content.add(Box.createVerticalStrut(8));
 		content.add(topCard());
 
@@ -110,7 +122,15 @@ final class OverviewWindow extends JDialog
 
 	private JPanel progressCard()
 	{
-		JPanel inner = new JPanel(new BorderLayout(0, 8));
+		// Never taller than it needs to be, so extra window space doesn't stretch the bar.
+		JPanel inner = new JPanel(new BorderLayout(0, 8))
+		{
+			@Override
+			public Dimension getMaximumSize()
+			{
+				return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+			}
+		};
 
 		JPanel big = new JPanel(new BorderLayout());
 		big.setOpaque(false);
@@ -163,10 +183,35 @@ final class OverviewWindow extends JDialog
 		return p;
 	}
 
+	private JPanel lootCard()
+	{
+		JPanel inner = new JPanel(new BorderLayout(0, 2));
+		inner.add(label("Total loot value", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.NORTH);
+		JPanel line = new JPanel(new BorderLayout());
+		line.setOpaque(false);
+		line.add(lootNumber, BorderLayout.WEST);
+		JPanel fromWrap = new JPanel(new BorderLayout());
+		fromWrap.setOpaque(false);
+		fromWrap.add(lootFrom, BorderLayout.SOUTH);
+		line.add(fromWrap, BorderLayout.EAST);
+		inner.add(line, BorderLayout.CENTER);
+		JPanel card = card(inner);
+		card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 90));
+		return card;
+	}
+
 	private JPanel topCard()
 	{
 		JPanel inner = new JPanel(new BorderLayout(0, 8));
-		inner.add(label("Top kills", 16f, Font.BOLD, Color.WHITE), BorderLayout.NORTH);
+		JPanel head = new JPanel(new BorderLayout(10, 0));
+		head.setOpaque(false);
+		head.add(topTitle, BorderLayout.WEST);
+		OsrsStyle.styleCombo(topSort);
+		topSort.setFont(topSort.getFont().deriveFont(Font.PLAIN, 16f));
+		topSort.setToolTipText("Show your top 10 by kills or by loot value");
+		topSort.addActionListener(e -> showTop());
+		head.add(topSort, BorderLayout.EAST);
+		inner.add(head, BorderLayout.NORTH);
 		topRows.setLayout(new BoxLayout(topRows, BoxLayout.Y_AXIS));
 		topRows.setOpaque(false);
 		inner.add(topRows, BorderLayout.CENTER);
@@ -174,7 +219,8 @@ final class OverviewWindow extends JDialog
 	}
 
 	/** Refreshes everything. Call on the Swing thread. */
-	void update(int done, int total, Map<String, Integer> killCounts, int pointsEarned, int cardsEarned, int cardsTraded)
+	void update(int done, int total, Map<String, Integer> killCounts, Map<String, Long> loot, int pointsEarned, int cardsEarned,
+		int cardsTraded)
 	{
 		NumberFormat nf = NumberFormat.getIntegerInstance();
 		double fraction = total == 0 ? 0 : (double) done / total;
@@ -187,38 +233,106 @@ final class OverviewWindow extends JDialog
 		tradedNumber.setText(nf.format(cardsTraded));
 
 		long sum = 0;
-		List<Map.Entry<String, Integer>> entries = new ArrayList<>();
 
 		if (killCounts != null)
 		{
-			for (Map.Entry<String, Integer> e : killCounts.entrySet())
+			for (Integer kills : killCounts.values())
 			{
-				sum += e.getValue();
-				entries.add(e);
+				sum += kills == null ? 0 : kills;
 			}
 		}
 
-		entries.sort((a, b) ->
+		long lootSum = 0;
+		int lootMonsters = 0;
+
+		if (loot != null)
 		{
-			int c = Integer.compare(b.getValue(), a.getValue());
-			return c != 0 ? c : a.getKey().compareToIgnoreCase(b.getKey());
-		});
+			for (Long value : loot.values())
+			{
+				if (value != null && value > 0)
+				{
+					lootSum += value;
+					lootMonsters++;
+				}
+			}
+		}
 
 		doneNumber.setText(nf.format(done));
 		todoNumber.setText(nf.format(Math.max(0, total - done)));
 		killsNumber.setText(nf.format(sum));
+		lootNumber.setText(MonsterLogPanel.gp(lootSum));
+		lootFrom.setText("from " + nf.format(lootMonsters) + (lootMonsters == 1 ? " monster" : " monsters"));
+
+		lastKills = killCounts;
+		lastLoot = loot;
+		showTop();
+
+		if (isShowing())
+		{
+			return;
+		}
+
+		// First time it is shown (or after rows change while hidden): fit the window to its content.
+		pack();
+		setSize(500, getHeight());
+	}
+
+	/** Fills the top 10 list, sorted by kills or by loot value. */
+	private void showTop()
+	{
+		NumberFormat nf = NumberFormat.getIntegerInstance();
+		boolean byLoot = topSort.getSelectedIndex() == 1;
+		topTitle.setText(byLoot ? "Top loot" : "Top kills");
+
+		Map<String, Integer> kills = lastKills;
+		Map<String, Long> loot = lastLoot;
+		List<String> names = new ArrayList<>();
+
+		if (byLoot)
+		{
+			if (loot != null)
+			{
+				for (Map.Entry<String, Long> e : loot.entrySet())
+				{
+					if (e.getValue() != null && e.getValue() > 0)
+					{
+						names.add(e.getKey());
+					}
+				}
+			}
+
+			names.sort((a, b) ->
+			{
+				int c = Long.compare(valueOf(loot, b), valueOf(loot, a));
+				return c != 0 ? c : a.compareToIgnoreCase(b);
+			});
+		}
+		else
+		{
+			if (kills != null)
+			{
+				names.addAll(kills.keySet());
+			}
+
+			names.sort((a, b) ->
+			{
+				int c = Integer.compare(kills.get(b), kills.get(a));
+				return c != 0 ? c : a.compareToIgnoreCase(b);
+			});
+		}
 
 		topRows.removeAll();
 
-		if (entries.isEmpty())
+		if (names.isEmpty())
 		{
-			topRows.add(label("No kills yet.", 16f, Font.PLAIN, OsrsStyle.TEXT));
+			topRows.add(label(byLoot ? "No loot yet." : "No kills yet.", 16f, Font.PLAIN, OsrsStyle.TEXT));
 		}
 
-		for (int i = 0; i < Math.min(TOP, entries.size()); i++)
+		for (int i = 0; i < Math.min(TOP, names.size()); i++)
 		{
-			Map.Entry<String, Integer> e = entries.get(i);
-			int kills = e.getValue();
+			String name = names.get(i);
+			Integer killValue = kills == null ? null : kills.get(name);
+			int killCount = killValue == null ? 0 : killValue;
 			JPanel row = new JPanel(new BorderLayout(10, 0));
 			row.setOpaque(false);
 			row.setBorder(BorderFactory.createCompoundBorder(
@@ -230,26 +344,28 @@ final class OverviewWindow extends JDialog
 			JPanel left = new JPanel(new BorderLayout(6, 0));
 			left.setOpaque(false);
 			left.add(place, BorderLayout.WEST);
-			left.add(label(e.getKey(), 16f, Font.PLAIN, DONE), BorderLayout.CENTER);
+			left.add(label(name, 16f, Font.PLAIN, killCount > 0 ? DONE : TODO), BorderLayout.CENTER);
+
+			JPanel right = new JPanel(new BorderLayout(14, 0));
+			right.setOpaque(false);
+			right.add(label(MonsterLogPanel.gp(valueOf(loot, name)), 16f, Font.PLAIN, OsrsStyle.ORANGE), BorderLayout.CENTER);
+			right.add(label(nf.format(killCount) + (killCount == 1 ? " kill" : " kills"), 16f, Font.PLAIN,
+				OsrsStyle.TEXT), BorderLayout.EAST);
 
 			row.add(left, BorderLayout.CENTER);
-			row.add(label(nf.format(kills) + (kills == 1 ? " kill" : " kills"), 16f, Font.PLAIN,
-				OsrsStyle.TEXT), BorderLayout.EAST);
+			row.add(right, BorderLayout.EAST);
 			row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
 			topRows.add(row);
 		}
 
 		topRows.revalidate();
 		topRows.repaint();
+	}
 
-		if (isShowing())
-		{
-			return;
-		}
-
-		// First time it is shown (or after rows change while hidden): fit the window to its content.
-		pack();
-		setSize(500, getHeight());
+	private static long valueOf(Map<String, Long> map, String name)
+	{
+		Long value = map == null ? null : map.get(name);
+		return value == null ? 0 : value;
 	}
 
 	/** A thicker rounded bar: red, with green filling in from the left. */
