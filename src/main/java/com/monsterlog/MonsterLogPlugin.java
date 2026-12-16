@@ -22,6 +22,7 @@ import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.Item;
+import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.events.ActorDeath;
@@ -336,6 +337,22 @@ public class MonsterLogPlugin extends Plugin
 		SwingUtilities.invokeLater(() -> recordKill(name));
 	}
 
+	// The price of one item: its GE price, or its High Alchemy value when RuneLite has no GE price (for example
+	// when the price server can't be reached). Items that can't be traded stay at 0.
+	private long priceOf(int itemId)
+	{
+		int id = itemManager.canonicalize(itemId);
+		long price = itemManager.getItemPrice(id);
+
+		if (price > 0)
+		{
+			return price;
+		}
+
+		ItemComposition item = itemManager.getItemComposition(id);
+		return item.isTradeable() ? Math.max(0, item.getHaPrice()) : 0;
+	}
+
 	// Loot from a monster you killed: add its GE value to that monster's total. RuneLite only sends this
 	// for your own kills. Prices are looked up here, on the client thread, when the loot drops.
 	@Subscribe
@@ -353,8 +370,7 @@ public class MonsterLogPlugin extends Plugin
 
 		for (ItemStack item : event.getItems())
 		{
-			int id = itemManager.canonicalize(item.getId());
-			value += (long) itemManager.getItemPrice(id) * item.getQuantity();
+			value += priceOf(item.getId()) * item.getQuantity();
 		}
 
 		if (value > 0)
@@ -464,7 +480,7 @@ public class MonsterLogPlugin extends Plugin
 			}
 
 			gotAnything = true;
-			value += (long) itemManager.getItemPrice(entry.getKey()) * added;
+			value += priceOf(entry.getKey()) * added;
 		}
 
 		// Nothing new yet (for example, food was eaten): keep waiting.
@@ -699,9 +715,6 @@ public class MonsterLogPlugin extends Plugin
 
 	}
 
-	// ---- Manual edits (called from the panel on the Swing thread) ----
-
-	/** Adds a monster or NPC by hand, or restores one you removed earlier. */
 	/** Adds loot value to a monster's total. Call on the Swing thread. */
 	private void recordLoot(String rawName, long gp)
 	{
@@ -715,6 +728,9 @@ public class MonsterLogPlugin extends Plugin
 		refreshPanel();
 	}
 
+	// ---- Manual edits (called from the panel on the Swing thread) ----
+
+	/** Adds a monster or NPC by hand, or restores one you removed earlier. */
 	public void addMonster(String name)
 	{
 		name = NameUtil.normalize(name);
@@ -753,6 +769,27 @@ public class MonsterLogPlugin extends Plugin
 		hidden.add(name);
 
 		rebuildMaster();
+		persist();
+		refreshPanel();
+	}
+
+	/** Sets a monster's loot value by hand (green monsters, or any that already have loot). Zero clears it. */
+	public void setLoot(String name, long gp)
+	{
+		if (!loggedIn || (!killCounts.containsKey(name) && !loot.containsKey(name)))
+		{
+			return;
+		}
+
+		if (gp > 0)
+		{
+			loot.put(name, gp);
+		}
+		else
+		{
+			loot.remove(name);
+		}
+
 		persist();
 		refreshPanel();
 	}
@@ -1271,10 +1308,6 @@ public class MonsterLogPlugin extends Plugin
 	}
 
 	/**
-	 * The most cards anyone can ever own, which sets how many pages the card book has: one card is
-	 * earned per 5 monsters on the list. It grows as monsters are added to the game.
-	 */
-	/**
 	 * Dates each postcard with the day this player first got it: the install day for the ones that came with the
 	 * plugin, the update day for later ones. The day is saved, so it never changes. Newest first afterwards.
 	 */
@@ -1348,6 +1381,10 @@ public class MonsterLogPlugin extends Plugin
 		}
 	}
 
+	/**
+	 * The most cards anyone can ever own, which sets how many pages the card book has: one card is
+	 * earned per 5 monsters on the list. It grows as monsters are added to the game.
+	 */
 	public int cardTotal()
 	{
 		// One card per 5 monsters, plus the free starter cards (they don't use points).
@@ -1437,13 +1474,13 @@ public class MonsterLogPlugin extends Plugin
 		return cardBook.exchangeAvailable(java.time.LocalDate.now().toEpochDay());
 	}
 
-	/** Exchanges still free today (5 a day). */
+	/** Exchanges still free today (10 a day). */
 	public int cardExchangesLeft()
 	{
 		return cardBook.exchangesLeft(java.time.LocalDate.now().toEpochDay());
 	}
 
-	/** Gives up one card (you pick it) and rolls a different new one. Up to 5 a day. */
+	/** Gives up one card (you pick it) and rolls a different new one. Up to 10 a day. */
 	public CardBook.ExchangeResult exchangeCard(String give)
 	{
 		if (!loggedIn || !listIsUsable())

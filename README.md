@@ -15,7 +15,7 @@ with a kill count after.
 * Pops up a banner, like the collection log, and plays a sound the first time you kill a new monster. It can also post a chat message.
 * Adds up the Grand Exchange value of the loot each monster drops for you, with a total for
 your whole log, including loot from Harvesting sea monsters and from looting impling jars. Values
-are priced when the loot drops and start counting from the update that added them. Click
+are priced when the loot drops (with the High Alchemy value if there is no Grand Exchange price) and start counting from the update that added them. Click
 **click to switch** above the side panel list to show loot values instead of kill counts.
 * Catching an impling (in a jar or with bare hands) counts as a kill of that impling.
 * Draws a thin colored circle on the ground under monsters/NPCs you haven't green logged yet, so you can spot new ones in game. Green logged monsters show nothing.
@@ -42,7 +42,7 @@ by Most kills or Most loot.
 choose a sort: A to Z (in letter groups), Most, Least or Recent.
 * **Right-click an entry:** Mark as done (or Reset kills), Open wiki page, View
 trading card (a preview of that monster's card, even if you don't own it),
-Set kill count..., or Remove from list. Reset kills also clears that monster's loot total.
+Edit kill count..., Edit loot value... (for green monsters, and any monster that already has loot; you can type amounts like 500k or 1.2m), or Remove from list. Reset kills also clears that monster's loot total.
 * **Death's Monster Log:** the big button at the top opens a bigger window with
 your monsters written in a purple book called Death's Monster Log. The book starts shut, with a note from
 Death taped to the cover, and opens by itself after 12 seconds (or click the

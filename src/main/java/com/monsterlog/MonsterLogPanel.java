@@ -178,6 +178,7 @@ class MonsterLogPanel extends PluginPanel
 	private final JPopupMenu rowMenu = new JPopupMenu();
 	private final JMenuItem toggleKilledItem = new JMenuItem();
 	private final JMenuItem wikiItem = new JMenuItem("Open wiki page");
+	private final JMenuItem lootItem = new JMenuItem("Edit loot value...");
 	private String menuTarget;
 
 	private Set<String> masterList;
@@ -410,6 +411,9 @@ class MonsterLogPanel extends PluginPanel
 			{"- Every new monster/NPC logged", "0"},
 			{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"},
 			{"turned in for a trading card", "1"},
+			{"- Turn the ground circles under", "0"},
+			{"unlogged monsters/NPCs on or", "1"},
+			{"off in Settings", "1"},
 			{"- Read Postcards from Death for", "0"},
 			{"lore and updates to the", "1"},
 			{"Monster Log", "1"}
@@ -434,7 +438,7 @@ class MonsterLogPanel extends PluginPanel
 
 		// The hints fold away under a clickable title.
 		JLabel hintTitle = new JLabel("Quick Guide and Tips");
-		hintTitle.setIcon(new HintArrowIcon(true));
+		hintTitle.setIcon(new HintArrowIcon(false));
 		hintTitle.setIconTextGap(8);
 		hintTitle.setForeground(OsrsStyle.ORANGE);
 		hintTitle.setFont(hintTitle.getFont().deriveFont(Font.BOLD, 16f));
@@ -446,6 +450,7 @@ class MonsterLogPanel extends PluginPanel
 		hintSection.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		hintSection.add(hintTitle, BorderLayout.NORTH);
 		hintSection.add(hintBox, BorderLayout.CENTER);
+		hintBox.setVisible(false); // closed until the player clicks the title
 
 		hintTitle.addMouseListener(new MouseAdapter()
 		{
@@ -592,8 +597,10 @@ class MonsterLogPanel extends PluginPanel
 			}
 		});
 
-		JMenuItem countItem = new JMenuItem("Set kill count...");
+		JMenuItem countItem = new JMenuItem("Edit kill count...");
 		countItem.addActionListener(e -> promptKillCount());
+
+		lootItem.addActionListener(e -> promptLoot());
 
 		wikiItem.addActionListener(e -> openWiki());
 
@@ -607,6 +614,7 @@ class MonsterLogPanel extends PluginPanel
 		rowMenu.add(cardItem);
 		rowMenu.add(toggleKilledItem);
 		rowMenu.add(countItem);
+		rowMenu.add(lootItem);
 		rowMenu.add(removeItem);
 		OsrsStyle.styleMenu(rowMenu);
 		OsrsStyle.styleMenu(moreMenu);
@@ -1097,7 +1105,7 @@ class MonsterLogPanel extends PluginPanel
 
 		int current = killCounts == null ? 0 : killCounts.getOrDefault(menuTarget, 0);
 
-		String input = OsrsStyle.input(this, "Set kill count",
+		String input = OsrsStyle.input(this, "Edit kill count",
 			"Kill count for " + menuTarget + " (0 = not done):", String.valueOf(current));
 
 		if (input == null)
@@ -1111,7 +1119,100 @@ class MonsterLogPanel extends PluginPanel
 		}
 		catch (NumberFormatException ex)
 		{
-			OsrsStyle.warn(this, "Set kill count", "Enter a whole number.");
+			OsrsStyle.warn(this, "Edit kill count", "Enter a whole number.");
+		}
+	}
+
+	/** Lets the player type in a monster's loot value, for example after a price outage or for old kills. */
+	private void promptLoot()
+	{
+		if (menuTarget == null)
+		{
+			return;
+		}
+
+		Long current = loot == null ? null : loot.get(menuTarget);
+		String input = OsrsStyle.input(this, "Edit loot value",
+			"Loot value for " + menuTarget + " in gp (like 84350, 500k or 1.2m):",
+			String.valueOf(current == null ? 0 : current));
+
+		if (input == null)
+		{
+			return;
+		}
+
+		Long value = parseGp(input);
+
+		if (value == null)
+		{
+			OsrsStyle.warn(this, "Edit loot value", "Enter an amount of gp, like 84350, 500k or 1.2m.");
+			return;
+		}
+
+		plugin.setLoot(menuTarget, value);
+	}
+
+	// Digits with an optional decimal part, and nothing else (no signs, no "1e9" style numbers).
+	private static final java.util.regex.Pattern GP_NUMBER =
+		java.util.regex.Pattern.compile("\\d{1,13}(\\.\\d{0,9})?|\\.\\d{1,9}");
+
+	/** Reads an amount of gp: a plain number, or one ending in k, m or b. Commas, spaces and "gp" are ignored. */
+	static Long parseGp(String text)
+	{
+		if (text == null)
+		{
+			return null;
+		}
+
+		String t = text.trim().toLowerCase(java.util.Locale.ROOT).replace(",", "").replace(" ", "");
+
+		if (t.endsWith("gp"))
+		{
+			t = t.substring(0, t.length() - 2);
+		}
+
+		long multiplier = 1;
+
+		if (t.endsWith("k"))
+		{
+			multiplier = 1_000L;
+		}
+		else if (t.endsWith("m"))
+		{
+			multiplier = 1_000_000L;
+		}
+		else if (t.endsWith("b"))
+		{
+			multiplier = 1_000_000_000L;
+		}
+
+		if (multiplier > 1)
+		{
+			t = t.substring(0, t.length() - 1);
+		}
+
+		if (!GP_NUMBER.matcher(t).matches())
+		{
+			return null;
+		}
+
+		try
+		{
+			java.math.BigDecimal number = new java.math.BigDecimal(t)
+				.multiply(java.math.BigDecimal.valueOf(multiplier))
+				.setScale(0, java.math.RoundingMode.HALF_UP);
+
+			// No negative amounts, and nothing past 1,000 billion gp.
+			if (number.signum() < 0 || number.compareTo(java.math.BigDecimal.valueOf(1_000_000_000_000L)) > 0)
+			{
+				return null;
+			}
+
+			return number.longValueExact();
+		}
+		catch (NumberFormatException | ArithmeticException ex)
+		{
+			return null;
 		}
 	}
 
@@ -1429,6 +1530,10 @@ class MonsterLogPanel extends PluginPanel
 		menuTarget = name;
 		boolean killed = killCounts != null && killCounts.containsKey(menuTarget);
 		toggleKilledItem.setText(killed ? "Reset kills" : "Mark as done");
+		// Loot value can be edited on green monsters, and on any monster that already has loot (for example from
+		// impling jars looted before that impling was caught).
+		boolean hasLoot = loot != null && loot.getOrDefault(menuTarget, 0L) > 0;
+		lootItem.setEnabled(killed || hasLoot);
 		rowMenu.show(invoker, x, y);
 	}
 

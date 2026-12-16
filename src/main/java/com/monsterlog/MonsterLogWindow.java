@@ -454,6 +454,9 @@ final class MonsterLogWindow extends JDialog
 			{"- Every new monster/NPC logged", "0"},
 			{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"},
 			{"turned in for a trading card", "1"},
+			{"- Turn the ground circles under", "0"},
+			{"unlogged monsters/NPCs on or", "1"},
+			{"off in Settings", "1"},
 			{"- Read Postcards from Death for", "0"},
 			{"lore and updates to the", "1"},
 			{"Monster Log", "1"},
@@ -474,7 +477,7 @@ final class MonsterLogWindow extends JDialog
 		}
 
 		JLabel title = new JLabel("Quick Guide and Tips");
-		title.setIcon(new MonsterLogPanel.HintArrowIcon(true));
+		title.setIcon(new MonsterLogPanel.HintArrowIcon(false));
 		title.setIconTextGap(8);
 		title.setForeground(OsrsStyle.ORANGE);
 		title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
@@ -487,6 +490,7 @@ final class MonsterLogWindow extends JDialog
 		section.setBorder(BorderFactory.createCompoundBorder(OsrsStyle.sunken(), BorderFactory.createEmptyBorder(8, 10, 8, 10)));
 		section.add(title, BorderLayout.NORTH);
 		section.add(box, BorderLayout.CENTER);
+		box.setVisible(false); // closed until the player clicks the title
 
 		title.addMouseListener(new java.awt.event.MouseAdapter()
 		{
