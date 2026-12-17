@@ -35,8 +35,8 @@ one, copy an entry and change it:
 
 ```json
 {
-	"id": "trades-ten",
-	"title": "Ten trades a day",
+	"id": "unlimited-trades",
+	"title": "Trade all you like",
 	"date": "2026-12-20",
 	"heading": "Dear mortal,",
 	"message": ["First paragraph.", "Second paragraph."],

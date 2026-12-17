@@ -19,6 +19,7 @@ import net.runelite.api.Perspective;
 import net.runelite.api.Point;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.gameval.NpcID;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
 import net.runelite.client.ui.overlay.OverlayPosition;
@@ -134,6 +135,40 @@ class MonsterLogTileOverlay extends Overlay
 		return null;
 	}
 
+	/** Duke the dog in Varrock and the four Lost City adventurers in Lumbridge Swamp. */
+	private static boolean isLookAlike(int id)
+	{
+		switch (id)
+		{
+			case NpcID.XMAS24_STRAYDOG_FINAL:
+			case NpcID.ARCHERADVENTURERPG:
+			case NpcID.WARRIORADVENTURERPG:
+			case NpcID.MONKADVENTURERPG:
+			case NpcID.WIZARDADVENTUTERPG:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	private static boolean hasAttackOption(NPCComposition composition)
+	{
+		String[] actions = composition.getActions();
+
+		if (actions != null)
+		{
+			for (String action : actions)
+			{
+				if ("Attack".equalsIgnoreCase(action))
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
 	private void drawRing(Graphics2D g, NPC npc, WorldView view, Color ringColor, Color fillColor)
 	{
 		LocalPoint center = npc.getLocalLocation();
@@ -141,6 +176,12 @@ class MonsterLogTileOverlay extends Overlay
 
 		// No composition means the NPC isn't shown right now. NPCs on a boat or in another world view are skipped.
 		if (center == null || composition == null || center.getWorldView() != view.getId())
+		{
+			return;
+		}
+
+		// Friendly NPCs that only share a name with a monster on the list, unless the game makes them attackable.
+		if (isLookAlike(npc.getId()) && !hasAttackOption(composition))
 		{
 			return;
 		}

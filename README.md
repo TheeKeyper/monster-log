@@ -108,13 +108,16 @@ Giant rat, a Goblin and three random cards from every monster/NPC in the game
 points, and they add five to the total cards you can collect. If you already own
 the Giant rat or Goblin, you aren't given it again.
 * **5 points = 1 draw of a random card** of a monster/NPC you don't own yet, picked from every
-monster/NPC in the game. Press **Draw a card** in the Trading cards window.
+monster/NPC in the game. Press **Draw a random card** in the Trading cards window.
+* **Draw by name:** to choose the card yourself, press **Draw by name**, type part of a monster's name and pick
+it from the list. It costs the same 5 points, but only works for monsters you have green logged and don't own the card of yet.
 * Turn on **Draw green logged monsters only** in the settings to draw only
 cards of green logged monsters. The Trading cards window says
 "Drawing from: green logged monsters only" while it is on. You can switch it on
 or off any time, and cards you already own stay yours.
-* **Trade** in a card for a new one up to 10 times a day: choose a card to trade in, get 5 points back and draw a
+* **Trade for a random card** as often as you like: choose a card to trade in, get 5 points back and draw a
 new card (from the same pool, so it follows the green-only setting if enabled). You can't get the same card back in that trade, and you never get duplicates already in your collection. A card you trade in goes back in the pool, so you can draw or trade for it again later.
+* **Trade by name:** choose a card to trade in, press **Choose new card**, then type the name of the green logged monster whose card you want.
 * Open **Trading cards** in the panel to see **Death's Card Collection**, a card binder
 in the same style as the Monster Log book. It starts shut (stamped "Property of
 Death", with a note asking for it back) and opens by itself after 12 seconds,
@@ -153,21 +156,41 @@ keeps its own color. A graded card stays graded until you trade it in.
 
 ## Settings
 
-* Play sound, and a Sound choice (Low Alchemy, Magic tree shimmer or Unique
-drop). These are the game's own sound effects, so they follow your in-game
-sound effect volume.
+The settings are in four sections, with one setting above them:
+
+* **Download updated monster list** (on by default): once a week, checks the OSRS Wiki
+for new monsters and adds them. You can turn it off. See Network use below.
+
+**Notifications**
+
 * New-entry banner on or off, and how long it stays (2-10 seconds). Hold Alt
 and drag it to move it.
 * Chat message on a new kill.
+* Play sound, and a Sound choice (Low Alchemy, Magic tree shimmer or Unique
+drop). These are the game's own sound effects, so they follow your in-game
+sound effect volume.
+
+**Ground markers**
+
 * **Circle unlogged monsters** (on by default): a thin circle under monsters/NPCs
 that aren't green logged yet. Pick the **Circle color** (Red, Purple, Blue, Green, Yellow,
 White or Black) and the
 **Circle brightness** (1 faintest to 5 brightest) and **Circle thickness**
 (1 thinnest to 5 thickest), and turn on **Fill circle** for a very faint fill.
-* **Download monster list** (on by default): once a week, checks the OSRS Wiki
-for new monsters and adds them. You can turn it off. See Network use below.
+A few friendly NPCs that only share a monster's name (Duke the dog in Varrock and the Lost City adventurers in
+Lumbridge Swamp) don't get a circle.
+
+**Trading cards**
+
+* **Hide trading card button/book** (off by default): hides the Trading cards button,
+the card book and other card info. You still earn points, and your cards stay saved.
 * **Download card pictures** (on by default, and you can turn it off).
 * **Card chat message**, **Card draw animation** and **Draw green logged monsters only**.
+
+**Postcards from Death**
+
+* **Hide Postcards from Death** (off by default): hides the Postcards from Death button.
+New postcards are still saved for you.
 
 ![Monster Log settings in RuneLite](docs/settings.png)
 
@@ -176,7 +199,7 @@ for new monsters and adds them. You can turn it off. See Network use below.
 
 The plugin makes two kinds of requests, both only to the OSRS Wiki
 (oldschool.runescape.wiki), and each has its own setting you can turn off.
-**Download monster list** is on by default: about once a week the plugin looks up
+**Download updated monster list** is on by default: about once a week the plugin looks up
 new monster/NPC names. With it off, the plugin uses only the starter list that comes
 with it and your saved list. The wiki's server can see your IP address. No
 account, character or game data is sent.

@@ -38,8 +38,6 @@ public class MonsterLogStorage
 	private static final String KEY_RANK = "rank";
 	private static final String KEY_POINTED = "pointed";
 	private static final String KEY_CARDS = "cards";
-	private static final String KEY_LAST_EXCHANGE = "lastExchange";
-	private static final String KEY_EXCHANGES_TODAY = "exchangesToday";
 	private static final String KEY_CARDS_TRADED = "cardsTraded";
 	private static final String KEY_GRADED = "gradedCards";
 	private static final String KEY_FREE_CARDS = "freeCards";
@@ -194,37 +192,7 @@ public class MonsterLogStorage
 			}
 		}
 
-		// Card points, cards and the last exchange day. Missing just means none yet.
-		String lastExchangeText = get(KEY_LAST_EXCHANGE);
-
-		if (lastExchangeText != null)
-		{
-			try
-			{
-				data.lastExchangeDay = Math.max(0, Long.parseLong(lastExchangeText.trim()));
-			}
-			catch (NumberFormatException e)
-			{
-				stash(KEY_LAST_EXCHANGE, lastExchangeText);
-			}
-		}
-
-		// Logs saved before there were several a day only know that one exchange was used on the last day.
-		data.exchangesToday = data.lastExchangeDay > 0 ? 1 : 0;
-		String usedText = get(KEY_EXCHANGES_TODAY);
-
-		if (usedText != null)
-		{
-			try
-			{
-				data.exchangesToday = Math.max(0, Math.min(CardBook.EXCHANGES_PER_DAY, Integer.parseInt(usedText.trim())));
-			}
-			catch (NumberFormatException e)
-			{
-				stash(KEY_EXCHANGES_TODAY, usedText);
-			}
-		}
-
+		// Card points and cards. Missing just means none yet.
 		String tradedText = get(KEY_CARDS_TRADED);
 
 		if (tradedText != null)
@@ -336,8 +304,6 @@ public class MonsterLogStorage
 		set(KEY_RANK, String.valueOf(Rank.clamp(data.rank)));
 		set(KEY_POINTED, gson.toJson(data.pointed));
 		set(KEY_CARDS, gson.toJson(data.cards));
-		set(KEY_LAST_EXCHANGE, String.valueOf(Math.max(0, data.lastExchangeDay)));
-		set(KEY_EXCHANGES_TODAY, String.valueOf(Math.max(0, Math.min(CardBook.EXCHANGES_PER_DAY, data.exchangesToday))));
 		set(KEY_CARDS_TRADED, String.valueOf(Math.max(0, data.cardsTraded)));
 		set(KEY_GRADED, gson.toJson(data.graded));
 		set(KEY_FREE_CARDS, String.valueOf(Math.max(0, data.freeCards)));
@@ -451,16 +417,6 @@ public class MonsterLogStorage
 			into.cards.addAll(from.cards);
 		}
 
-		if (from.lastExchangeDay > into.lastExchangeDay)
-		{
-			into.exchangesToday = from.exchangesToday;
-		}
-		else if (from.lastExchangeDay == into.lastExchangeDay)
-		{
-			into.exchangesToday = Math.max(into.exchangesToday, from.exchangesToday);
-		}
-
-		into.lastExchangeDay = Math.max(into.lastExchangeDay, from.lastExchangeDay);
 		into.cardsTraded = Math.max(into.cardsTraded, from.cardsTraded);
 		into.freeCards = Math.max(into.freeCards, from.freeCards);
 		into.starterGiven = into.starterGiven || from.starterGiven;

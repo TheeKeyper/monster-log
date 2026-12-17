@@ -52,6 +52,7 @@ import javax.swing.SwingConstants;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.PluginPanel;
 import net.runelite.client.util.Filepath;
+import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
 
 class MonsterLogPanel extends PluginPanel
@@ -163,6 +164,11 @@ class MonsterLogPanel extends PluginPanel
 	private final JMenuItem exportItem = new JMenuItem("Export log");
 	private final JMenuItem importItem = new JMenuItem("Import log");
 
+	// The lines of the Quick Guide and Tips. Filled in by applyHidden().
+	private final JPanel hintBox = new JPanel(new GridLayout(0, 1, 0, 2));
+
+	private final BorderLayout bigButtonsLayout = new BorderLayout(0, 6);
+
 	private CardsWindow cardsWindow;
 	private MonsterLogWindow logWindow;
 	private NotesWindow notesWindow;
@@ -178,6 +184,7 @@ class MonsterLogPanel extends PluginPanel
 	private final JPopupMenu rowMenu = new JPopupMenu();
 	private final JMenuItem toggleKilledItem = new JMenuItem();
 	private final JMenuItem wikiItem = new JMenuItem("Open wiki page");
+	private final JMenuItem cardItem = new JMenuItem("View trading card");
 	private final JMenuItem lootItem = new JMenuItem("Edit loot value...");
 	private String menuTarget;
 
@@ -189,24 +196,17 @@ class MonsterLogPanel extends PluginPanel
 	private Map<String, Long> loot = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
 	/** The logo picture shrunk smoothly to the size wanted (the file is bigger so it stays sharp). */
-	static ImageIcon scaledIcon(java.net.URL url, int w, int h)
+	static ImageIcon logoIcon(int w, int h)
 	{
-		try
-		{
-			java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(url);
+		java.awt.image.BufferedImage img = ImageUtil.loadImageResource(MonsterLogPanel.class, "monsterlog_logo.png");
 
-			// Shrink in halves while the picture is much bigger than wanted, so the last step stays smooth.
-			while (img.getWidth() >= w * 2 && img.getHeight() >= h * 2)
-			{
-				img = resized(img, img.getWidth() / 2, img.getHeight() / 2);
-			}
-
-			return new ImageIcon(resized(img, w, h));
-		}
-		catch (java.io.IOException e)
+		// Shrink in halves while the picture is much bigger than wanted, so the last step stays smooth.
+		while (img.getWidth() >= w * 2 && img.getHeight() >= h * 2)
 		{
-			return new ImageIcon(url);
+			img = resized(img, img.getWidth() / 2, img.getHeight() / 2);
 		}
+
+		return new ImageIcon(resized(img, w, h));
 	}
 
 	private static java.awt.image.BufferedImage resized(java.awt.image.BufferedImage src, int w, int h)
@@ -375,7 +375,7 @@ class MonsterLogPanel extends PluginPanel
 		JPanel bigAndSmall = new JPanel(new BorderLayout(0, 6));
 		bigAndSmall.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		// The full-width buttons on top: Death's Monster Log, then Postcards from Death, then Trading cards.
-		JPanel bigButtons = new JPanel(new BorderLayout(0, 6));
+		JPanel bigButtons = new JPanel(bigButtonsLayout);
 		bigButtons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		bigButtons.add(logButton, BorderLayout.NORTH);
 		bigButtons.add(notesButton, BorderLayout.CENTER);
@@ -387,54 +387,7 @@ class MonsterLogPanel extends PluginPanel
 		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		buttons.add(bigAndSmall, BorderLayout.NORTH);
 
-		JLabel hint = new JLabel("- Right-click a monster/NPC to");
-		hint.setForeground(OsrsStyle.TEXT);
-		JLabel hint1b = new JLabel("look it up on the wiki, view its");
-		hint1b.setForeground(OsrsStyle.TEXT);
-		// Line up the second line under the words, not under the hyphen.
-		hint1b.setBorder(BorderFactory.createEmptyBorder(0, hint.getFontMetrics(hint.getFont()).stringWidth("- "), 0, 0));
-		JLabel hint1c = new JLabel("trading card or edit it");
-		hint1c.setForeground(OsrsStyle.TEXT);
-		hint1c.setBorder(hint1b.getBorder());
-		JLabel hint2 = new JLabel("- Click a letter to open or close it");
-		hint2.setForeground(OsrsStyle.TEXT);
-
-		JPanel hintBox = new JPanel(new GridLayout(0, 1, 0, 2));
 		hintBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		hintBox.add(hint);
-		hintBox.add(hint1b);
-		hintBox.add(hint1c);
-		hintBox.add(hint2);
-
-		int dash = hint.getFontMetrics(hint.getFont()).stringWidth("- ");
-		String[][] cardHints = {
-			{"- Every new monster/NPC logged", "0"},
-			{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"},
-			{"turned in for a trading card", "1"},
-			{"- Turn the ground circles under", "0"},
-			{"unlogged monsters/NPCs on or", "1"},
-			{"off in Settings", "1"},
-			{"- Read Postcards from Death for", "0"},
-			{"lore and updates to the", "1"},
-			{"Monster Log", "1"}
-		};
-
-		for (String[] line : cardHints)
-		{
-			JLabel label = new JLabel(line[0]);
-			label.setForeground(OsrsStyle.TEXT);
-
-			if ("1".equals(line[1]))
-			{
-				label.setBorder(BorderFactory.createEmptyBorder(0, dash, 0, 0));
-			}
-			else
-			{
-				label.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
-			}
-
-			hintBox.add(label);
-		}
 
 		// The hints fold away under a clickable title.
 		JLabel hintTitle = new JLabel("Quick Guide and Tips");
@@ -516,12 +469,7 @@ class MonsterLogPanel extends PluginPanel
 		logoLabel.setHorizontalAlignment(SwingConstants.CENTER);
 		// Some room above the book and a gap between the book and the name.
 		logoLabel.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 0));
-		java.net.URL logoUrl = MonsterLogPanel.class.getResource("monsterlog_logo.png");
-
-		if (logoUrl != null)
-		{
-			logoLabel.setIcon(scaledIcon(logoUrl, 58, 72));
-		}
+		logoLabel.setIcon(logoIcon(58, 72));
 
 		logoLabel.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
 		logoLabel.setToolTipText("Click for your overview");
@@ -607,7 +555,6 @@ class MonsterLogPanel extends PluginPanel
 		JMenuItem removeItem = new JMenuItem("Remove from list");
 		removeItem.addActionListener(e -> promptRemove());
 
-		JMenuItem cardItem = new JMenuItem("View trading card");
 		cardItem.addActionListener(e -> viewCard());
 
 		rowMenu.add(wikiItem);
@@ -716,6 +663,116 @@ class MonsterLogPanel extends PluginPanel
 
 		add(header, BorderLayout.NORTH);
 		add(center, BorderLayout.CENTER);
+		applyHidden();
+	}
+
+	/** Shows or hides the trading cards and the postcards, to match the two Hide settings. */
+	void applyHidden()
+	{
+		boolean hideCards = plugin.hideCards();
+		boolean hidePostcards = plugin.hidePostcards();
+
+		cardsButton.setVisible(!hideCards);
+		cardItem.setVisible(!hideCards);
+		notesButton.setVisible(!hidePostcards);
+		// Keeps the space between the buttons even. The layout still counts a gap for a hidden button in the middle or at the end.
+		bigButtonsLayout.setVgap(!hidePostcards ? 6 : hideCards ? 0 : 3);
+		fillHints();
+
+		if (hideCards && cardsWindow != null)
+		{
+			cardsWindow.dispose();
+			cardsWindow = null;
+		}
+
+		if (hidePostcards && notesWindow != null)
+		{
+			notesWindow.dispose();
+			notesWindow = null;
+		}
+
+		if (logWindow != null)
+		{
+			logWindow.fillGuide();
+		}
+
+		if (overview != null)
+		{
+			overview.setCardsShown(!hideCards);
+		}
+
+		revalidate();
+		repaint();
+	}
+
+	/** The Quick Guide's lines, without the tips for anything that is hidden. */
+	private void fillHints()
+	{
+		hintBox.removeAll();
+		addHint("- Right-click a monster/NPC to", false, 0);
+
+		if (plugin.hideCards())
+		{
+			addHint("look it up on the wiki or edit it", true, 0);
+		}
+		else
+		{
+			addHint("look it up on the wiki, view its", true, 0);
+			addHint("trading card or edit it", true, 0);
+		}
+
+		addHint("- Click a letter to open or close it", false, 0);
+
+		for (String[] line : sharedHints())
+		{
+			boolean indent = "1".equals(line[1]);
+			addHint(line[0], indent, indent ? 0 : 4);
+		}
+	}
+
+	private void addHint(String text, boolean indent, int above)
+	{
+		JLabel label = new JLabel(text);
+		label.setForeground(OsrsStyle.TEXT);
+		// Line up second lines under the words, not under the hyphen.
+		int left = indent ? label.getFontMetrics(label.getFont()).stringWidth("- ") : 0;
+		label.setBorder(BorderFactory.createEmptyBorder(above, left, 0, 0));
+		hintBox.add(label);
+	}
+
+	/** The tips at the end of both Quick Guides (here and in the Monster Log window). "1" lines are indented. */
+	List<String[]> sharedHints()
+	{
+		List<String[]> lines = new ArrayList<>();
+
+		// Always shown, so a player who hid them can see where to turn them back on.
+		lines.add(new String[]{"- Postcards from Death and", "0"});
+		lines.add(new String[]{"trading cards can be hidden", "1"});
+		lines.add(new String[]{"in Settings", "1"});
+		lines.add(new String[]{"- Turn the ground circles under", "0"});
+		lines.add(new String[]{"unlogged monsters/NPCs on or", "1"});
+		lines.add(new String[]{"off in Settings", "1"});
+
+		if (!plugin.hideCards())
+		{
+			lines.add(new String[]{"- Every new monster/NPC logged", "0"});
+			lines.add(new String[]{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"});
+			lines.add(new String[]{"turned in for a trading card", "1"});
+		}
+
+		if (!plugin.hidePostcards())
+		{
+			lines.add(new String[]{"- Read Postcards from Death for", "0"});
+			lines.add(new String[]{"lore and updates to the", "1"});
+			lines.add(new String[]{"Monster Log", "1"});
+		}
+
+		return lines;
+	}
+
+	boolean cardsHidden()
+	{
+		return plugin.hideCards();
 	}
 
 	@Override
@@ -889,7 +946,7 @@ class MonsterLogPanel extends PluginPanel
 	{
 		if (overview == null)
 		{
-			overview = new OverviewWindow(SwingUtilities.getWindowAncestor(this));
+			overview = new OverviewWindow(SwingUtilities.getWindowAncestor(this), !plugin.hideCards());
 		}
 
 		updateOverview();
@@ -1001,7 +1058,7 @@ class MonsterLogPanel extends PluginPanel
 	{
 		if (off)
 		{
-			problemLabel.setText("<html><body style='width: 160px'>Monster list downloads are off. Turn on 'Download monster list' in the plugin settings to get new monsters.</body></html>");
+			problemLabel.setText("<html><body style='width: 160px'>Monster list downloads are off. Turn on 'Download updated monster list' in the plugin settings to get new monsters.</body></html>");
 		}
 
 		retryButton.setVisible(!off);

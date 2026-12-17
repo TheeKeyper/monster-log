@@ -87,6 +87,8 @@ final class MonsterLogWindow extends JDialog
 	}
 
 	private final MonsterLogPanel panel;
+	// The lines of the Quick Guide and Tips. Filled in by fillGuide().
+	private final JPanel guideBox = new JPanel(new GridLayout(0, 1, 0, 2));
 
 	private final DefaultListModel<Tab> tabModel = new DefaultListModel<>();
 	private final JList<Tab> tabs = new JList<>(tabModel);
@@ -442,39 +444,11 @@ final class MonsterLogWindow extends JDialog
 	}
 
 	/** Quick Guide and Tips: a few short hints that fold away under their title. */
-	private static JPanel guide()
+	private JPanel guide()
 	{
-		String[][] lines = {
-			{"- Right-click a monster/NPC to", "0"},
-			{"look it up on the wiki, view its", "1"},
-			{"trading card or edit it", "1"},
-			{"- Click a letter to turn to it", "0"},
-			{"- Turn pages with the arrows, the", "0"},
-			{"mouse wheel or arrow keys", "1"},
-			{"- Every new monster/NPC logged", "0"},
-			{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"},
-			{"turned in for a trading card", "1"},
-			{"- Turn the ground circles under", "0"},
-			{"unlogged monsters/NPCs on or", "1"},
-			{"off in Settings", "1"},
-			{"- Read Postcards from Death for", "0"},
-			{"lore and updates to the", "1"},
-			{"Monster Log", "1"},
-		};
-
-		JPanel box = new JPanel(new GridLayout(0, 1, 0, 2));
+		JPanel box = guideBox;
 		box.setOpaque(false);
-		Font plain = new JLabel().getFont().deriveFont(Font.PLAIN, 16f);
-		int dash = new JLabel().getFontMetrics(plain).stringWidth("- ");
-
-		for (String[] line : lines)
-		{
-			JLabel label = new JLabel(line[0]);
-			label.setFont(plain);
-			label.setForeground(OsrsStyle.TEXT);
-			label.setBorder(BorderFactory.createEmptyBorder("1".equals(line[1]) ? 0 : 4, "1".equals(line[1]) ? dash : 0, 0, 0));
-			box.add(label);
-		}
+		fillGuide();
 
 		JLabel title = new JLabel("Quick Guide and Tips");
 		title.setIcon(new MonsterLogPanel.HintArrowIcon(false));
@@ -506,6 +480,44 @@ final class MonsterLogWindow extends JDialog
 		});
 
 		return section;
+	}
+
+	/** The Quick Guide's lines, without the tips for anything that is hidden in the settings. */
+	void fillGuide()
+	{
+		List<String[]> lines = new ArrayList<>();
+		lines.add(new String[]{"- Right-click a monster/NPC to", "0"});
+
+		if (panel.cardsHidden())
+		{
+			lines.add(new String[]{"look it up on the wiki or edit it", "1"});
+		}
+		else
+		{
+			lines.add(new String[]{"look it up on the wiki, view its", "1"});
+			lines.add(new String[]{"trading card or edit it", "1"});
+		}
+
+		lines.add(new String[]{"- Click a letter to turn to it", "0"});
+		lines.add(new String[]{"- Turn pages with the arrows, the", "0"});
+		lines.add(new String[]{"mouse wheel or arrow keys", "1"});
+		lines.addAll(panel.sharedHints());
+
+		Font plain = new JLabel().getFont().deriveFont(Font.PLAIN, 16f);
+		int dash = new JLabel().getFontMetrics(plain).stringWidth("- ");
+		guideBox.removeAll();
+
+		for (String[] line : lines)
+		{
+			JLabel label = new JLabel(line[0]);
+			label.setFont(plain);
+			label.setForeground(OsrsStyle.TEXT);
+			label.setBorder(BorderFactory.createEmptyBorder("1".equals(line[1]) ? 0 : 4, "1".equals(line[1]) ? dash : 0, 0, 0));
+			guideBox.add(label);
+		}
+
+		guideBox.revalidate();
+		guideBox.repaint();
 	}
 
 	/** The page buttons and the words between them follow the book. */

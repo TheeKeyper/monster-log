@@ -15,13 +15,13 @@ import java.util.function.Predicate;
  * - Each monster on the official list earns 1 point, once, ever (the "pointed" set is never cleared).
  * - 5 points buy one random card the player doesn't own yet.
  * - Points left = monsters that earned a point - 5 x cards bought (free starter cards cost nothing).
- * - Up to 10 times a day the player can give up one card and roll a different new one in its place.
+ * - As often as they like, the player can give up one card and roll a different new one in its place.
+ * - Both can also be done by name, but only for monsters the player has green logged.
  * - Every player is given five free starter cards once: a graded Giant rat, a Goblin and three random cards.
  */
 final class CardBook
 {
 	static final int POINTS_PER_CARD = 5;
-	static final int EXCHANGES_PER_DAY = 10;
 	/** Every card drawn or traded for has this chance to come graded: a Gem Mint 10 in a protective case. */
 	static final double GRADED_CHANCE = 0.10;
 	/** The free cards every player starts with, once. The first one comes graded. */
@@ -30,8 +30,6 @@ final class CardBook
 	static final int RANDOM_STARTER_CARDS = 3;
 	/** The most free cards an account can be given. */
 	static final int MAX_FREE_CARDS = STARTER_CARDS.length + RANDOM_STARTER_CARDS;
-	/** TESTING ONLY: set to false before release. */
-	static final boolean UNLIMITED_EXCHANGES_FOR_TESTING = false;
 
 	/** A graded card: the year it was drawn and its collector number at that moment. Saved with the log. */
 	static final class Graded
@@ -52,7 +50,7 @@ final class CardBook
 
 	enum ExchangeStatus
 	{
-		OK, NOT_OWNED, ALREADY_TODAY, CLOCK_WENT_BACK, NOTHING_TO_ROLL
+		OK, NOT_OWNED, NOT_AVAILABLE, NOTHING_TO_ROLL
 	}
 
 	static final class ExchangeResult
@@ -76,12 +74,6 @@ final class CardBook
 	// The owned cards that are graded (always a subset of the owned cards).
 	final java.util.Map<String, Graded> graded = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
-	// The day (days since 1970, local time) of the last exchange. 0 = never.
-	long lastExchangeDay = 0;
-
-	// How many exchanges were used on that day.
-	int exchangesToday = 0;
-
 	// How many cards have been traded in, ever.
 	int cardsTraded = 0;
 
@@ -100,15 +92,13 @@ final class CardBook
 		pointed.clear();
 		cards.clear();
 		graded.clear();
-		lastExchangeDay = 0;
-		exchangesToday = 0;
 		cardsTraded = 0;
 		freeCards = 0;
 		starterGiven = false;
 		randomStarterGiven = false;
 	}
 
-	void load(Collection<String> pointedNames, Collection<String> cardNames, long lastExchange, int exchangesUsed, int traded,
+	void load(Collection<String> pointedNames, Collection<String> cardNames, int traded,
 		java.util.Map<String, Graded> gradedCards, int free, boolean starter, boolean randomStarter)
 	{
 		clear();
@@ -135,8 +125,6 @@ final class CardBook
 			}
 		}
 
-		lastExchangeDay = Math.max(0, lastExchange);
-		exchangesToday = Math.max(0, Math.min(EXCHANGES_PER_DAY, exchangesUsed));
 		cardsTraded = Math.max(0, traded);
 		freeCards = Math.max(0, Math.min(MAX_FREE_CARDS, free));
 		starterGiven = starter;
@@ -274,43 +262,21 @@ final class CardBook
 		return card;
 	}
 
-	/** Whether today's exchange is still unused. A clock set back before the last exchange counts as used. */
-	ExchangeStatus exchangeAvailable(long today)
+	/** Spends 5 points on the card the player chose. False if it isn't in the allowed names, is owned, or costs too much. */
+	boolean drawNamed(String name, Collection<String> allowed)
 	{
-		if (lastExchangeDay > today)
-		{
-			return ExchangeStatus.CLOCK_WENT_BACK;
-		}
-
-		return !UNLIMITED_EXCHANGES_FOR_TESTING && exchangesLeft(today) <= 0 ? ExchangeStatus.ALREADY_TODAY : ExchangeStatus.OK;
-	}
-
-	/** Exchanges still free today. */
-	int exchangesLeft(long today)
-	{
-		if (UNLIMITED_EXCHANGES_FOR_TESTING)
-		{
-			return 99;
-		}
-		return lastExchangeDay == today ? Math.max(0, EXCHANGES_PER_DAY - exchangesToday) : EXCHANGES_PER_DAY;
+		return points() >= POINTS_PER_CARD && pool(allowed, null).contains(name) && cards.add(name);
 	}
 
 	/**
 	 * Gives up one card and gets a different random new one. The 5 points from giving it up are spent on the new
 	 * roll, so the points total doesn't change.
 	 */
-	ExchangeResult exchange(String give, Collection<String> allNames, Random random, long today)
+	ExchangeResult exchange(String give, Collection<String> allNames, Random random)
 	{
 		if (give == null || !cards.contains(give))
 		{
 			return new ExchangeResult(ExchangeStatus.NOT_OWNED, null);
-		}
-
-		ExchangeStatus status = exchangeAvailable(today);
-
-		if (status != ExchangeStatus.OK)
-		{
-			return new ExchangeResult(status, null);
 		}
 
 		List<String> pool = pool(allNames, give);
@@ -320,12 +286,30 @@ final class CardBook
 			return new ExchangeResult(ExchangeStatus.NOTHING_TO_ROLL, null);
 		}
 
-		String card = pool.get(random.nextInt(pool.size()));
+		return swap(give, pool.get(random.nextInt(pool.size())));
+	}
+
+	/** Gives up one card for the one the player chose, if it is in the allowed names and not owned yet. */
+	ExchangeResult exchangeNamed(String give, String want, Collection<String> allowed)
+	{
+		if (give == null || !cards.contains(give))
+		{
+			return new ExchangeResult(ExchangeStatus.NOT_OWNED, null);
+		}
+
+		if (!pool(allowed, give).contains(want))
+		{
+			return new ExchangeResult(ExchangeStatus.NOT_AVAILABLE, null);
+		}
+
+		return swap(give, want);
+	}
+
+	private ExchangeResult swap(String give, String card)
+	{
 		cards.remove(give);
 		graded.remove(give);
 		cards.add(card);
-		exchangesToday = lastExchangeDay == today ? exchangesToday + 1 : 1;
-		lastExchangeDay = today;
 		cardsTraded++;
 		return new ExchangeResult(ExchangeStatus.OK, card);
 	}

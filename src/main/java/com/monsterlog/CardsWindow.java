@@ -18,7 +18,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import java.awt.Window;
 
-/** Your trading cards: points, Draw, the daily Trade, and your cards in a card book. */
+/** Your trading cards: points, Draw, Trade, and your cards in a card book. */
 final class CardsWindow extends JDialog
 {
 	private static final Color GOLD = new Color(226, 180, 60);
@@ -29,8 +29,10 @@ final class CardsWindow extends JDialog
 	private final JLabel poolLabel = new JLabel();
 	private final JLabel collectedLabel = new JLabel("", JLabel.RIGHT);
 	private final JLabel possibleLabel = new JLabel("", JLabel.RIGHT);
-	private final JButton rollButton = new JButton("Draw a card");
-	private final JButton exchangeButton = new JButton("Trade a card");
+	private final JButton rollButton = new JButton("Draw a random card");
+	private final JButton rollNamedButton = new JButton("Draw by name");
+	private final JButton exchangeButton = new JButton("Trade for a random card");
+	private final JButton exchangeNamedButton = new JButton("Trade by name");
 	private final CardBookPanel book;
 	private final JButton firstButton = new JButton("\u00AB First page");
 	private final JButton prevButton = new JButton("\u2039 Back");
@@ -69,6 +71,8 @@ final class CardsWindow extends JDialog
 	private int refreshes = 0;
 
 	private boolean exchanging = false;
+	// Whether the trade under way is for a card chosen by name, not a random one.
+	private boolean exchangingByName = false;
 	private String selected = null;
 
 	CardsWindow(Window owner, MonsterLogPlugin plugin)
@@ -117,7 +121,11 @@ final class CardsWindow extends JDialog
 		buttons.setOpaque(false);
 		buttons.add(rollButton);
 		buttons.add(Box.createHorizontalStrut(6));
+		buttons.add(rollNamedButton);
+		buttons.add(Box.createHorizontalStrut(6));
 		buttons.add(exchangeButton);
+		buttons.add(Box.createHorizontalStrut(6));
+		buttons.add(exchangeNamedButton);
 
 		JPanel top = new JPanel();
 		top.setOpaque(false);
@@ -131,7 +139,7 @@ final class CardsWindow extends JDialog
 		JLabel gradedLabel = new JLabel("<html>Every draw or trade has a "
 			+ Math.round(CardBook.GRADED_CHANCE * 100) + "% chance to give a <font color='#f0c040'>Gem Mint 10 graded card</font> in a protective case.</html>");
 		gradedLabel.setForeground(OsrsStyle.WHITE);
-		JLabel tradedLabel = new JLabel("Cards you trade in go back in the pool, so you can draw or trade for them again later.");
+		JLabel tradedLabel = new JLabel("Cards you trade in go back in the pool, so you can draw or trade for them again later. By name works for green logged monsters only.");
 		tradedLabel.setForeground(OsrsStyle.WHITE);
 		// Points and the draws note share one line so the card book keeps its room.
 		JPanel pointsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -146,9 +154,14 @@ final class CardsWindow extends JDialog
 			top.add(l);
 			top.add(Box.createVerticalStrut(4));
 		}
+
+		// The buttons get the full width of the window, so all four still fit when it is narrow.
+		JPanel controls = new JPanel();
+		controls.setOpaque(false);
+		controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
 		buttons.setAlignmentX(LEFT_ALIGNMENT);
-		top.add(buttons);
-		top.add(Box.createVerticalStrut(6));
+		controls.add(buttons);
+		controls.add(Box.createVerticalStrut(6));
 
 		JPanel sortRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		sortRow.setOpaque(false);
@@ -161,7 +174,7 @@ final class CardsWindow extends JDialog
 		examineHint.setFont(examineHint.getFont().deriveFont(Font.PLAIN, 16f));
 		sortRow.add(examineHint);
 		sortRow.setAlignmentX(LEFT_ALIGNMENT);
-		top.add(sortRow);
+		controls.add(sortRow);
 
 		exchangeBar.setBackground(new Color(60, 50, 30));
 		exchangeBar.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
@@ -174,7 +187,7 @@ final class CardsWindow extends JDialog
 		exchangeBar.add(exchangeButtons, BorderLayout.EAST);
 		exchangeBar.setVisible(false);
 
-		JPanel north = new JPanel(new BorderLayout(0, 8));
+		JPanel north = new JPanel(new BorderLayout());
 		north.setOpaque(false);
 		north.add(top, BorderLayout.CENTER);
 
@@ -191,7 +204,11 @@ final class CardsWindow extends JDialog
 		totals.add(possibleLabel);
 		totals.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 8));
 		north.add(totals, BorderLayout.EAST);
-		north.add(exchangeBar, BorderLayout.SOUTH);
+		JPanel below = new JPanel(new BorderLayout(0, 8));
+		below.setOpaque(false);
+		below.add(controls, BorderLayout.CENTER);
+		below.add(exchangeBar, BorderLayout.SOUTH);
+		north.add(below, BorderLayout.SOUTH);
 
 		JPanel nav = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
 		nav.setOpaque(false);
@@ -245,7 +262,9 @@ final class CardsWindow extends JDialog
 		bindKey("LEFT", book::previous);
 		bindKey("RIGHT", book::next);
 		rollButton.addActionListener(e -> roll());
-		exchangeButton.addActionListener(e -> startExchange());
+		rollNamedButton.addActionListener(e -> rollNamed());
+		exchangeButton.addActionListener(e -> startExchange(false));
+		exchangeNamedButton.addActionListener(e -> startExchange(true));
 		confirmButton.addActionListener(e -> confirmExchange());
 		cancelButton.addActionListener(e -> stopExchange());
 
@@ -253,7 +272,7 @@ final class CardsWindow extends JDialog
 		int screenWidth = java.awt.Toolkit.getDefaultToolkit().getScreenSize().width;
 		// Room for two pages of 3 x 3 cards when the screen allows; smaller screens get one page.
 		setSize(Math.min(1160, screenWidth - 40), Math.min(960, screenHeight - 60));
-		setMinimumSize(new Dimension(Math.min(560, screenWidth - 40), Math.min(520, screenHeight - 60)));
+		setMinimumSize(new Dimension(Math.min(610, screenWidth - 40), Math.min(520, screenHeight - 60)));
 
 		update();
 	}
@@ -270,10 +289,9 @@ final class CardsWindow extends JDialog
 
 		int points = plugin.cardPoints();
 		int rolls = points / CardBook.POINTS_PER_CARD;
-		pointsLabel.setText(points + " points  •  " + owned.size() + (owned.size() == 1 ? " card" : " cards"));
+		pointsLabel.setText(points + (points == 1 ? " point" : " points") + "  •  " + owned.size() + (owned.size() == 1 ? " card" : " cards"));
 
 		boolean canRoll = plugin.canRollCard();
-		CardBook.ExchangeStatus status = plugin.cardExchangeStatus();
 
 		boolean greenOnly = plugin.drawGreenOnly();
 		poolLabel.setText(greenOnly ? "Drawing from: green logged monsters only" : "");
@@ -289,27 +307,24 @@ final class CardsWindow extends JDialog
 		}
 		else
 		{
-			noteLabel.setText((CardBook.POINTS_PER_CARD - points) + " more points for your next card");
+			int needed = CardBook.POINTS_PER_CARD - points;
+			noteLabel.setText(needed + (needed == 1 ? " more point" : " more points") + " for your next card");
 		}
 
-		int left = plugin.cardExchangesLeft();
-		exchangeButton.setText("Trade a card (" + left + " left today)");
 		rollButton.setEnabled(canRoll && !exchanging);
 		rollButton.setToolTipText(points < CardBook.POINTS_PER_CARD ? "You need " + CardBook.POINTS_PER_CARD + " points to draw a card."
 			: plugin.cardPoolEmpty() ? "No monster left to draw a card for." : "Spend " + CardBook.POINTS_PER_CARD + " points to draw a random new card.");
-		exchangeButton.setEnabled(!owned.isEmpty() && status == CardBook.ExchangeStatus.OK && !exchanging);
+		exchangeButton.setEnabled(!owned.isEmpty() && plugin.canTradeCards() && !exchanging);
+		exchangeButton.setToolTipText("Trade in a card, get " + CardBook.POINTS_PER_CARD + " points back and draw a new one. Trade as often as you like.");
 
-		switch (status)
-		{
-			case ALREADY_TODAY:
-				exchangeButton.setToolTipText("You used all " + CardBook.EXCHANGES_PER_DAY + " trades today. Come back tomorrow.");
-				break;
-			case CLOCK_WENT_BACK:
-				exchangeButton.setToolTipText("Your computer's clock went backwards, so trading is paused.");
-				break;
-			default:
-				exchangeButton.setToolTipText(CardBook.EXCHANGES_PER_DAY + " a day: trade in a card, get " + CardBook.POINTS_PER_CARD + " points back and draw a new one.");
-		}
+		// By name: only green logged monsters you don't have a card for yet.
+		boolean anyByName = !plugin.cardsByName().isEmpty();
+		String noneByName = "No green logged monster left without a card. Log more to pick one by name.";
+		rollNamedButton.setEnabled(points >= CardBook.POINTS_PER_CARD && anyByName && !exchanging);
+		rollNamedButton.setToolTipText(points < CardBook.POINTS_PER_CARD ? "You need " + CardBook.POINTS_PER_CARD + " points to draw a card."
+			: anyByName ? "Spend " + CardBook.POINTS_PER_CARD + " points on the card of a green logged monster you choose." : noneByName);
+		exchangeNamedButton.setEnabled(!owned.isEmpty() && anyByName && !exchanging);
+		exchangeNamedButton.setToolTipText(anyByName ? "Trade in a card for the card of a green logged monster you choose." : noneByName);
 
 		if (owned.isEmpty())
 		{
@@ -490,9 +505,22 @@ final class CardsWindow extends JDialog
 		showReveal(card);
 	}
 
-	private void startExchange()
+	private void rollNamed()
+	{
+		String name = CardNamePicker.pick(this, "Draw by name",
+			"Type the name of a monster you've green logged. It costs " + CardBook.POINTS_PER_CARD + " points.", null, plugin.cardsByName(), "Draw it");
+
+		if (name != null && plugin.drawCard(name))
+		{
+			showReveal(name);
+		}
+	}
+
+	private void startExchange(boolean byName)
 	{
 		exchanging = true;
+		exchangingByName = byName;
+		confirmButton.setText(byName ? "Choose new card" : "Trade");
 		selected = null;
 		updateExchangeBar();
 		exchangeBar.setVisible(true);
@@ -520,17 +548,28 @@ final class CardsWindow extends JDialog
 			return;
 		}
 
-		boolean answer = OsrsStyle.confirm(this, "Trade a card",
-			messageText("Trade in " + selected + "? You get " + CardBook.POINTS_PER_CARD + " points back and draw a new card.\nYou have " + plugin.cardExchangesLeft() + " of " + CardBook.EXCHANGES_PER_DAY + " trades left today.",
-				plugin.cardGrade(selected) != null ? "This card is graded. Its case is lost if you trade it in." : null),
-			"Trade it in", "Cancel");
+		String title = exchangingByName ? "Trade by name" : "Trade for a random card";
+		String warning = plugin.cardGrade(selected) != null ? "This card is graded. Its case is lost if you trade it in." : null;
+		String want = null;
 
-		if (!answer)
+		if (exchangingByName)
+		{
+			want = CardNamePicker.pick(this, title, "Trade in " + selected + " for which green logged monster? Type its name.", warning,
+				plugin.cardsByName(), "Trade it in");
+
+			if (want == null)
+			{
+				return;
+			}
+		}
+		else if (!OsrsStyle.confirm(this, title,
+			messageText("Trade in " + selected + "? You get " + CardBook.POINTS_PER_CARD + " points back and draw a new card.", warning),
+			"Trade it in", "Cancel"))
 		{
 			return;
 		}
 
-		CardBook.ExchangeResult result = plugin.exchangeCard(selected);
+		CardBook.ExchangeResult result = plugin.exchangeCard(selected, want);
 		stopExchange();
 
 		if (result.status == CardBook.ExchangeStatus.OK && result.newCard != null)
@@ -542,7 +581,7 @@ final class CardsWindow extends JDialog
 			String reason = result.status == CardBook.ExchangeStatus.NOTHING_TO_ROLL
 				? (plugin.drawGreenOnly() ? "there is no green logged monster left without a card" : "there is no monster left without a card")
 				: result.status.name().toLowerCase().replace('_', ' ');
-			OsrsStyle.info(this, "Trade a card", messageText("The trade didn't go through (" + reason + ").", null));
+			OsrsStyle.info(this, title, messageText("The trade didn't go through (" + reason + ").", null));
 		}
 	}
 

@@ -4,6 +4,7 @@ import java.awt.Color;
 import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
+import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.Range;
 import net.runelite.client.config.Units;
 
@@ -11,10 +12,31 @@ import net.runelite.client.config.Units;
 public interface MonsterLogConfig extends Config
 {
 	@ConfigItem(
+		keyName = "downloadList",
+		name = "Download updated monster list",
+		description = "When on, checks the OSRS Wiki (oldschool.runescape.wiki) for new monster and NPC names "
+			+ "about once a week. The wiki's server can see your IP address. No account, character or game data is sent. "
+			+ "When off, only the list saved on your computer and the one bundled with the plugin are used.",
+		position = 1
+	)
+	default boolean downloadList()
+	{
+		return true;
+	}
+
+	@ConfigSection(
+		name = "Notifications",
+		description = "The banner, chat message and sound for a new entry",
+		position = 2
+	)
+	String notificationsSection = "notifications";
+
+	@ConfigItem(
 		keyName = "showBanner",
 		name = "Show banner",
 		description = "Show a banner on screen with the monster's name the first time you log it",
-		position = 1
+		position = 1,
+		section = notificationsSection
 	)
 	default boolean showBanner()
 	{
@@ -27,7 +49,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "bannerSeconds",
 		name = "Banner duration",
 		description = "How long each banner stays on screen",
-		position = 2
+		position = 2,
+		section = notificationsSection
 	)
 	default int bannerSeconds()
 	{
@@ -38,7 +61,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "announceNewKill",
 		name = "Chat message",
 		description = "Also send a chat message the first time you kill a new type of monster",
-		position = 3
+		position = 3,
+		section = notificationsSection
 	)
 	default boolean announceNewKill()
 	{
@@ -49,7 +73,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "playSound",
 		name = "Play sound",
 		description = "Play a sound the first time you log a monster. Uses the game's sound effect volume.",
-		position = 4
+		position = 4,
+		section = notificationsSection
 	)
 	default boolean playSound()
 	{
@@ -60,19 +85,28 @@ public interface MonsterLogConfig extends Config
 		keyName = "soundChoice",
 		name = "Sound",
 		description = "Which sound to play. Picking one plays a preview.",
-		position = 5
+		position = 5,
+		section = notificationsSection
 	)
 	default NewEntrySound soundChoice()
 	{
 		return NewEntrySound.UNIQUE_DROP;
 	}
 
+	@ConfigSection(
+		name = "Ground markers",
+		description = "The circles under monsters/NPCs you haven't green logged yet",
+		position = 3
+	)
+	String groundMarkersSection = "groundMarkers";
+
 	@ConfigItem(
 		keyName = "markUnlogged",
 		name = "Circle unlogged monsters",
 		description = "Draw a thin circle on the ground under monsters/NPCs that are on your log but not green logged yet. "
 			+ "Green logged monsters show nothing.",
-		position = 6
+		position = 1,
+		section = groundMarkersSection
 	)
 	default boolean markUnlogged()
 	{
@@ -83,7 +117,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "markColor",
 		name = "Circle color",
 		description = "The color of the circle under monsters/NPCs you haven't green logged yet.",
-		position = 7
+		position = 2,
+		section = groundMarkersSection
 	)
 	default MarkColor markColor()
 	{
@@ -95,7 +130,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "markBrightness",
 		name = "Circle brightness",
 		description = "How bright the circle is, from 1 (faintest) to 5 (brightest).",
-		position = 8
+		position = 3,
+		section = groundMarkersSection
 	)
 	default int markBrightness()
 	{
@@ -107,7 +143,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "markThickness",
 		name = "Circle thickness",
 		description = "How thick the circle's ring is, from 1 (thinnest) to 5 (thickest).",
-		position = 9
+		position = 4,
+		section = groundMarkersSection
 	)
 	default int markThickness()
 	{
@@ -118,24 +155,31 @@ public interface MonsterLogConfig extends Config
 		keyName = "markFill",
 		name = "Fill circle",
 		description = "Also fill in the circle with a very faint shade of its color.",
-		position = 10
+		position = 5,
+		section = groundMarkersSection
 	)
 	default boolean markFill()
 	{
 		return false;
 	}
 
-	@ConfigItem(
-		keyName = "downloadList",
-		name = "Download monster list",
-		description = "When on, checks the OSRS Wiki (oldschool.runescape.wiki) for new monster and NPC names "
-			+ "about once a week. The wiki's server can see your IP address. No account, character or game data is sent. "
-			+ "When off, only the list saved on your computer and the one bundled with the plugin are used.",
-		position = 11
+	@ConfigSection(
+		name = "Trading cards",
+		description = "Trading cards and Death's Card Collection",
+		position = 4
 	)
-	default boolean downloadList()
+	String tradingCardsSection = "tradingCards";
+
+	@ConfigItem(
+		keyName = "hideCards",
+		name = "Hide trading card button/book",
+		description = "Hides the Trading cards button, the card book and other card info. You still earn points, and your cards stay saved.",
+		position = 1,
+		section = tradingCardsSection
+	)
+	default boolean hideCards()
 	{
-		return true;
+		return false;
 	}
 
 	@ConfigItem(
@@ -144,7 +188,8 @@ public interface MonsterLogConfig extends Config
 		description = "When on, a card's monster picture is downloaded once from the OSRS Wiki (oldschool.runescape.wiki) "
 			+ "and saved on your computer. The wiki's server can see your IP address. No account, character or game data is sent. "
 			+ "When off, cards show a plain placeholder instead of a picture.",
-		position = 12
+		position = 2,
+		section = tradingCardsSection
 	)
 	default boolean downloadCardArt()
 	{
@@ -155,7 +200,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "announceCard",
 		name = "Card chat message",
 		description = "Post a chat message when you get a new card.",
-		position = 13
+		position = 3,
+		section = tradingCardsSection
 	)
 	default boolean announceCard()
 	{
@@ -166,7 +212,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "rollAnimation",
 		name = "Card draw animation",
 		description = "Play a short flip animation when you get a new card.",
-		position = 14
+		position = 4,
+		section = tradingCardsSection
 	)
 	default boolean rollAnimation()
 	{
@@ -177,9 +224,29 @@ public interface MonsterLogConfig extends Config
 		keyName = "drawGreenOnly",
 		name = "Draw green logged monsters only",
 		description = "Only draw and trade for cards of green logged monsters. Cards you already own stay yours. You can switch this on or off any time.",
-		position = 15
+		position = 5,
+		section = tradingCardsSection
 	)
 	default boolean drawGreenOnly()
+	{
+		return false;
+	}
+
+	@ConfigSection(
+		name = "Postcards from Death",
+		description = "Death's postcards",
+		position = 5
+	)
+	String postcardsSection = "postcards";
+
+	@ConfigItem(
+		keyName = "hidePostcards",
+		name = "Hide Postcards from Death",
+		description = "Hides the Postcards from Death button. New postcards are still saved for you.",
+		position = 1,
+		section = postcardsSection
+	)
+	default boolean hidePostcards()
 	{
 		return false;
 	}

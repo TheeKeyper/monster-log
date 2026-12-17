@@ -24,6 +24,7 @@ import net.runelite.api.GameState;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.GameStateChanged;
@@ -141,6 +142,8 @@ public class MonsterLogPlugin extends Plugin
 	private Action pendingAction;
 	private String pendingName;
 	private int pendingUntilTick;
+	// Set when you click something else after Catch: from then on only that impling's own jar counts as the catch.
+	private boolean pendingJarOnly;
 	private final Map<Integer, Integer> pendingBefore = new java.util.HashMap<>();
 
 	private ScheduledFuture<?> dueCheckFuture;
@@ -418,14 +421,36 @@ public class MonsterLogPlugin extends Plugin
 
 		if (action == null || name.isEmpty() || name.equals("null"))
 		{
+			// Clicking something else after Catch: new items are probably from that (a tree, a ground item), not the impling.
+			if (pendingAction == Action.CATCH && canGiveItems(event, option))
+			{
+				pendingJarOnly = true;
+			}
+
 			return;
 		}
 
 		pendingAction = action;
+		pendingJarOnly = false;
 		pendingName = name;
 		pendingUntilTick = client.getTickCount() + ACTION_TICKS;
 		pendingBefore.clear();
 		pendingBefore.putAll(inventoryCounts());
+	}
+
+	/** Whether a click could lead to new items in the inventory. Examine, Cancel, Drop and opening tabs can't. */
+	private static boolean canGiveItems(MenuOptionClicked event, String option)
+	{
+		MenuAction type = event.getMenuAction();
+
+		if (type == MenuAction.CANCEL || type.name().startsWith("RUNELITE")
+			|| "Examine".equalsIgnoreCase(option) || "Drop".equalsIgnoreCase(option))
+		{
+			return false;
+		}
+
+		// Interface clicks only matter when they are on an item.
+		return (type != MenuAction.CC_OP && type != MenuAction.CC_OP_LOW_PRIORITY) || event.getItemId() > 0;
 	}
 
 	/** A jar with an impling in it, like "Gourmet impling jar" (not the empty "Impling jar"). */
@@ -465,6 +490,11 @@ public class MonsterLogPlugin extends Plugin
 			}
 
 			String itemName = NameUtil.normalize(itemManager.getItemComposition(entry.getKey()).getName());
+
+			if (pendingJarOnly && !itemName.equalsIgnoreCase(pendingName + " jar"))
+			{
+				continue;
+			}
 
 			// A caught impling's jar isn't loot. The empty jar some loots hand back isn't counted either.
 			if (isFilledImplingJar(itemName))
@@ -554,6 +584,29 @@ public class MonsterLogPlugin extends Plugin
 		{
 			SwingUtilities.invokeLater(() -> refreshMasterList(false));
 		}
+
+		if ("hideCards".equals(key) || "hidePostcards".equals(key))
+		{
+			SwingUtilities.invokeLater(() ->
+			{
+				if (panel != null)
+				{
+					panel.applyHidden();
+				}
+			});
+		}
+	}
+
+	/** Whether the trading cards are hidden. Points are still earned and cards stay saved. */
+	boolean hideCards()
+	{
+		return config.hideCards();
+	}
+
+	/** Whether Death's postcards are hidden. New ones are still saved. */
+	boolean hidePostcards()
+	{
+		return config.hidePostcards();
 	}
 
 	private void playNewEntrySound()
@@ -585,7 +638,7 @@ public class MonsterLogPlugin extends Plugin
 			custom.addAll(data.custom);
 			hidden.addAll(data.hidden);
 			rankReached = data.rank;
-			cardBook.load(data.pointed, data.cards, data.lastExchangeDay, data.exchangesToday, data.cardsTraded, data.graded,
+			cardBook.load(data.pointed, data.cards, data.cardsTraded, data.graded,
 				data.freeCards, data.starterGiven, data.randomStarterGiven);
 		}
 
@@ -869,7 +922,7 @@ public class MonsterLogPlugin extends Plugin
 		hidden.clear();
 		hidden.addAll(merged.hidden);
 		rankReached = merged.rank;
-		cardBook.load(merged.pointed, merged.cards, merged.lastExchangeDay, merged.exchangesToday, merged.cardsTraded, merged.graded,
+		cardBook.load(merged.pointed, merged.cards, merged.cardsTraded, merged.graded,
 			merged.freeCards, merged.starterGiven, merged.randomStarterGiven);
 
 		rebuildMaster();
@@ -1008,8 +1061,6 @@ public class MonsterLogPlugin extends Plugin
 	{
 		LogData out = new LogData();
 		out.rank = Rank.clamp(in.rank);
-		out.lastExchangeDay = Math.max(0, in.lastExchangeDay);
-		out.exchangesToday = Math.max(0, Math.min(CardBook.EXCHANGES_PER_DAY, in.exchangesToday));
 		out.cardsTraded = Math.max(0, in.cardsTraded);
 		out.freeCards = Math.max(0, Math.min(CardBook.MAX_FREE_CARDS, in.freeCards));
 		out.starterGiven = in.starterGiven;
@@ -1131,8 +1182,6 @@ public class MonsterLogPlugin extends Plugin
 		data.rank = rankReached;
 		data.pointed.addAll(cardBook.pointed);
 		data.cards.addAll(cardBook.cards);
-		data.lastExchangeDay = cardBook.lastExchangeDay;
-		data.exchangesToday = cardBook.exchangesToday;
 		data.cardsTraded = cardBook.cardsTraded;
 		data.graded.putAll(cardBook.graded);
 		data.freeCards = cardBook.freeCards;
@@ -1407,11 +1456,12 @@ public class MonsterLogPlugin extends Plugin
 	/** The monsters a card can be drawn for: everyone on the list, or only the green logged ones if that setting is on. */
 	private java.util.Collection<String> cardPool()
 	{
-		if (!config.drawGreenOnly())
-		{
-			return knownNames;
-		}
+		return config.drawGreenOnly() ? greenNames() : knownNames;
+	}
 
+	/** The green logged monsters on the official list, A to Z. */
+	private java.util.List<String> greenNames()
+	{
 		java.util.List<String> green = new java.util.ArrayList<>();
 
 		for (String name : knownNames)
@@ -1451,51 +1501,62 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		String card = cardBook.roll(cardPool(), random);
-		maybeGrade(card);
 
 		if (card != null)
 		{
-			persist();
-			announceCard(card);
-			refreshCards();
+			receiveCard(card);
 		}
 
 		return card;
 	}
 
-	/** Whether today's exchange is still free. */
-	public CardBook.ExchangeStatus cardExchangeStatus()
+	/** The cards that can be drawn or traded for by name: green logged monsters without a card yet, A to Z. */
+	public java.util.List<String> cardsByName()
 	{
-		if (!loggedIn || !listIsUsable())
+		return canTradeCards() ? cardBook.pool(greenNames(), null) : new java.util.ArrayList<>();
+	}
+
+	/** Spends 5 points on the card of a green logged monster the player chose. False if that can't be done. */
+	public boolean drawCard(String name)
+	{
+		if (!canTradeCards() || !cardBook.drawNamed(name, greenNames()))
 		{
-			return CardBook.ExchangeStatus.NOTHING_TO_ROLL;
+			return false;
 		}
 
-		return cardBook.exchangeAvailable(java.time.LocalDate.now().toEpochDay());
+		receiveCard(name);
+		return true;
 	}
 
-	/** Exchanges still free today (10 a day). */
-	public int cardExchangesLeft()
+	/** After any draw or trade: the 10% chance of a graded card, then save, announce and show it. */
+	private void receiveCard(String card)
 	{
-		return cardBook.exchangesLeft(java.time.LocalDate.now().toEpochDay());
+		maybeGrade(card);
+		persist();
+		announceCard(card);
+		refreshCards();
 	}
 
-	/** Gives up one card (you pick it) and rolls a different new one. Up to 10 a day. */
-	public CardBook.ExchangeResult exchangeCard(String give)
+	/** Whether cards can be traded now: logged in, with a usable list. There is no limit on trades. */
+	public boolean canTradeCards()
 	{
-		if (!loggedIn || !listIsUsable())
+		return loggedIn && listIsUsable();
+	}
+
+	/** Gives up one card (you pick it) for a random new one, or for a green logged monster's card when want isn't null. */
+	public CardBook.ExchangeResult exchangeCard(String give, String want)
+	{
+		if (!canTradeCards())
 		{
 			return new CardBook.ExchangeResult(CardBook.ExchangeStatus.NOTHING_TO_ROLL, null);
 		}
 
-		CardBook.ExchangeResult result = cardBook.exchange(give, cardPool(), random, java.time.LocalDate.now().toEpochDay());
+		CardBook.ExchangeResult result = want == null ? cardBook.exchange(give, cardPool(), random)
+			: cardBook.exchangeNamed(give, want, greenNames());
 
 		if (result.status == CardBook.ExchangeStatus.OK)
 		{
-			maybeGrade(result.newCard);
-			persist();
-			announceCard(result.newCard);
-			refreshCards();
+			receiveCard(result.newCard);
 		}
 
 		return result;

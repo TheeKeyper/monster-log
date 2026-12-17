@@ -52,7 +52,11 @@ final class OverviewWindow extends JDialog
 	private Map<String, Integer> lastKills;
 	private Map<String, Long> lastLoot;
 
-	OverviewWindow(Window owner)
+	// The points and cards boxes, and the gap under them. Hidden along with the trading cards.
+	private final JPanel cardsRow = cardsRow();
+	private final java.awt.Component cardsGap = Box.createVerticalStrut(8);
+
+	OverviewWindow(Window owner, boolean cardsShown)
 	{
 		super(owner, "Death's Monster Log overview", ModalityType.MODELESS);
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -67,16 +71,36 @@ final class OverviewWindow extends JDialog
 		content.add(Box.createVerticalStrut(8));
 		content.add(numbersRow());
 		content.add(Box.createVerticalStrut(8));
-		content.add(cardsRow());
-		content.add(Box.createVerticalStrut(8));
+		content.add(cardsRow);
+		content.add(cardsGap);
 		content.add(lootCard());
 		content.add(Box.createVerticalStrut(8));
 		content.add(topCard());
 
 		setContentPane(content);
+		setCardsShown(cardsShown);
 		pack();
 		setMinimumSize(new Dimension(400, 300));
 		setSize(500, Math.max(getHeight(), 300));
+	}
+
+	/** Shows or hides the points and cards boxes. If the window is open, it grows or shrinks by the same amount. */
+	void setCardsShown(boolean shown)
+	{
+		if (cardsRow.isVisible() == shown)
+		{
+			return;
+		}
+
+		cardsRow.setVisible(shown);
+		cardsGap.setVisible(shown);
+
+		if (isShowing())
+		{
+			int change = cardsRow.getPreferredSize().height + cardsGap.getPreferredSize().height;
+			setSize(getWidth(), getHeight() + (shown ? change : -change));
+			validate();
+		}
 	}
 
 	private static JLabel label(String text, float size, int style, Color color)
@@ -102,12 +126,7 @@ final class OverviewWindow extends JDialog
 		row.setAlignmentX(LEFT_ALIGNMENT);
 
 		JLabel logo = new JLabel();
-		java.net.URL url = OverviewWindow.class.getResource("monsterlog_logo.png");
-
-		if (url != null)
-		{
-			logo.setIcon(MonsterLogPanel.scaledIcon(url, 40, 50));
-		}
+		logo.setIcon(MonsterLogPanel.logoIcon(40, 50));
 
 		JPanel words = new JPanel(new BorderLayout());
 		words.setOpaque(false);

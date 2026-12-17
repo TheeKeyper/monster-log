@@ -32,12 +32,6 @@ class LogData
 	// the trading cards the player owns. Older logs don't have this.
 	Set<String> cards = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
-	// the day (days since 1970) of the last card exchange. 0 = never.
-	long lastExchangeDay = 0;
-
-	// how many exchanges were used on that day (up to 10 are allowed per day)
-	int exchangesToday = 0;
-
 	// the graded cards (a Gem Mint 10 in a case): name -> year drawn and collector number. Older logs don't have this.
 	java.util.Map<String, CardBook.Graded> graded = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
