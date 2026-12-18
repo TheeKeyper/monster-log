@@ -404,7 +404,13 @@ final class OsrsStyle
 	/** Two buttons. Returns true if the first was pressed (Enter), false for the second, Escape or closing the window. */
 	static boolean confirm(Component parent, String title, Object message, String yes, String no)
 	{
-		return show(parent, title, message, Kind.INFO, yes, no);
+		return show(parent, title, message, Kind.INFO, yes, no) == 1;
+	}
+
+	/** An OK button and one more that does something. Returns true only if that other button was pressed. */
+	static boolean infoOr(Component parent, String title, Object message, String other)
+	{
+		return show(parent, title, message, Kind.INFO, "OK", other) == 2;
 	}
 
 	/** Asks for a line of text. Returns null if cancelled. */
@@ -418,8 +424,8 @@ final class OsrsStyle
 		body.add(messageComponent(prompt), BorderLayout.NORTH);
 		body.add(field, BorderLayout.CENTER);
 
-		boolean[] ok = {false};
-		JDialog dialog = build(parent, title, body, Kind.INFO, "OK", "Cancel", ok);
+		int[] pressed = {0};
+		JDialog dialog = build(parent, title, body, Kind.INFO, "OK", "Cancel", pressed);
 		dialog.addWindowListener(new WindowAdapter()
 		{
 			@Override
@@ -432,17 +438,18 @@ final class OsrsStyle
 		dialog.setVisible(true);
 		String text = field.getText();
 		dialog.dispose();
-		return ok[0] ? text : null;
+		return pressed[0] == 1 ? text : null;
 	}
 
-	private static boolean show(Component parent, String title, Object message, Kind kind, String yes, String no)
+	/** Returns which button was pressed: 1 for the first, 2 for the second, 0 for Escape or closing the window. */
+	private static int show(Component parent, String title, Object message, Kind kind, String yes, String no)
 	{
-		boolean[] ok = {false};
+		int[] pressed = {0};
 		JComponent body = message instanceof JComponent ? (JComponent) message : messageComponent(String.valueOf(message));
-		JDialog dialog = build(parent, title, body, kind, yes, no, ok);
+		JDialog dialog = build(parent, title, body, kind, yes, no, pressed);
 		dialog.setVisible(true);
 		dialog.dispose();
-		return ok[0];
+		return pressed[0];
 	}
 
 	/** Plain text (or text starting with &lt;html&gt;) as one wrapped, white, slightly larger label. */
@@ -456,7 +463,7 @@ final class OsrsStyle
 		return label;
 	}
 
-	private static JDialog build(Component parent, String title, JComponent body, Kind kind, String yes, String no, boolean[] ok)
+	private static JDialog build(Component parent, String title, JComponent body, Kind kind, String yes, String no, int[] pressed)
 	{
 		Window owner = parent instanceof Window ? (Window) parent : parent == null ? null : SwingUtilities.getWindowAncestor(parent);
 		JDialog dialog = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
@@ -482,7 +489,7 @@ final class OsrsStyle
 		JButton first = new JButton(yes);
 		first.addActionListener(e ->
 		{
-			ok[0] = true;
+			pressed[0] = 1;
 			dialog.dispose();
 		});
 		buttons.add(first);
@@ -492,7 +499,11 @@ final class OsrsStyle
 		if (no != null)
 		{
 			second = new JButton(no);
-			second.addActionListener(e -> dialog.dispose());
+			second.addActionListener(e ->
+			{
+				pressed[0] = 2;
+				dialog.dispose();
+			});
 			buttons.add(second);
 		}
 

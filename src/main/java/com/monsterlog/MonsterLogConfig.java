@@ -164,16 +164,16 @@ public interface MonsterLogConfig extends Config
 	}
 
 	@ConfigSection(
-		name = "Trading cards",
-		description = "Trading cards and Death's Card Collection",
+		name = "Card collection",
+		description = "Your cards and Death's Card Collection",
 		position = 4
 	)
 	String tradingCardsSection = "tradingCards";
 
 	@ConfigItem(
 		keyName = "hideCards",
-		name = "Hide trading card button/book",
-		description = "Hides the Trading cards button, the card book and other card info. You still earn points, and your cards stay saved.",
+		name = "Hide card collection",
+		description = "Hides the Card collection button, the card book and other card info. You still earn cards and points, and they stay saved.",
 		position = 1,
 		section = tradingCardsSection
 	)
@@ -197,39 +197,15 @@ public interface MonsterLogConfig extends Config
 	}
 
 	@ConfigItem(
-		keyName = "announceCard",
-		name = "Card chat message",
-		description = "Post a chat message when you get a new card.",
-		position = 3,
-		section = tradingCardsSection
-	)
-	default boolean announceCard()
-	{
-		return true;
-	}
-
-	@ConfigItem(
 		keyName = "rollAnimation",
-		name = "Card draw animation",
-		description = "Play a short flip animation when you get a new card.",
-		position = 4,
+		name = "Card grading animation",
+		description = "Play a short animation when you grade a card.",
+		position = 3,
 		section = tradingCardsSection
 	)
 	default boolean rollAnimation()
 	{
 		return true;
-	}
-
-	@ConfigItem(
-		keyName = "drawGreenOnly",
-		name = "Draw green logged monsters only",
-		description = "Only draw and trade for cards of green logged monsters. Cards you already own stay yours. You can switch this on or off any time.",
-		position = 5,
-		section = tradingCardsSection
-	)
-	default boolean drawGreenOnly()
-	{
-		return false;
 	}
 
 	@ConfigSection(
@@ -242,7 +218,7 @@ public interface MonsterLogConfig extends Config
 	@ConfigItem(
 		keyName = "hidePostcards",
 		name = "Hide Postcards from Death",
-		description = "Hides the Postcards from Death button. New postcards are still saved for you.",
+		description = "Hides the Postcards button. New postcards are still saved for you.",
 		position = 1,
 		section = postcardsSection
 	)

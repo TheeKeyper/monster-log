@@ -122,7 +122,7 @@ final class NotesWindow extends JDialog
 		middle.add(view, BorderLayout.CENTER);
 		content.add(middle, BorderLayout.CENTER);
 
-		// The buttons under the postcard, the same style as the Monster Log and Trading cards windows.
+		// The buttons under the postcard, the same style as the Monster Log and Card collection windows.
 		JPanel nav = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
 		nav.setOpaque(false);
 		countLabel.setForeground(Color.WHITE);

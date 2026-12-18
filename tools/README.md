@@ -1,19 +1,39 @@
-# Hosting the monster list
+# Updating the monster list
 
-The plugin reads one small list file from a URL you control, so users don't
-each query the wiki. It still checks the wiki itself once a week as a backup.
+The plugin comes with a starter list of every monster/NPC in the game that can be killed:
+`src/main/resources/com/monsterlog/monster-snapshot.json`. It is read every time the
+plugin starts and only ever adds names, so a newer list reaches players with the next
+plugin update. In between, the plugin looks for new names on the OSRS Wiki itself about
+once a week (players can turn that off). Nothing is hosted anywhere else.
 
-1. Create a public GitHub repo, e.g. `monster-log-data`, and turn on GitHub Pages.
-2. Copy `generate_monster_list.py` to its root and
-   `update-list.yml.example` to `.github/workflows/update-list.yml`.
-   It then regenerates `monsters.json` every Monday.
-3. Set `HOSTED_LIST_URL` in `MonsterListService.java` to
-   `https://<you>.github.io/monster-log-data/monsters.json`.
-   Until you do, the plugin skips the hosted check and uses the wiki only.
-4. Before releasing, build the bundled snapshot (used on a first run with no
-   connection):
-   `python3 tools/generate_monster_list.py --user-agent "MonsterLogListBuilder/1.0 (you@example.com)" --out src/main/resources/com/monsterlog/monster-snapshot.json`
-   The file shipped here is empty.
+`generate_monster_list.py` builds that file from the OSRS Wiki. It needs Python 3 and
+nothing else.
 
-The plugin never accepts an empty hosted file, and the generator refuses to
-write a list under 500 names, so a broken run can't wipe anyone's list.
+## Making a new list
+
+1. Double-click `generate_monster_list.py`, or run `python3 tools/generate_monster_list.py`.
+   It takes a few minutes and saves `monsters-test.json` next to the script. The plugin
+   doesn't use that file, so nothing changes yet.
+2. Check the number of names it says it wrote. It should be about the same as the list the
+   plugin has now, or a little more.
+3. Copy `monsters-test.json` over `src/main/resources/com/monsterlog/monster-snapshot.json`
+   (keep the name `monster-snapshot.json`), then build and test the plugin.
+
+To skip the copying, write straight to the plugin's list:
+`python3 tools/generate_monster_list.py --out src/main/resources/com/monsterlog/monster-snapshot.json`
+
+The script refuses to write a list with fewer than 500 names, so a broken run can't ruin it.
+
+## What goes on the list
+
+- Every wiki page with the Monster or NPC infobox that shows hitpoints.
+- Plus every name under `include` in `overrides.json`, even without hitpoints.
+- Minus every name under `exclude` in `overrides.json`.
+
+## What is in the file
+
+- `names`: the list.
+- `excluded`: names left off on purpose, so the plugin's weekly wiki check doesn't add them back.
+- `combat`, `hitpoints` and `maxHit`: each monster's highest numbers, in the same order as `names`
+  (0 if it has none). The card collection uses them to count and sort cards whose own details
+  haven't loaded yet.

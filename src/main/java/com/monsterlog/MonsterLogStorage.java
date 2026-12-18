@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ScheduledExecutorService;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -38,11 +39,10 @@ public class MonsterLogStorage
 	private static final String KEY_RANK = "rank";
 	private static final String KEY_POINTED = "pointed";
 	private static final String KEY_CARDS = "cards";
-	private static final String KEY_CARDS_TRADED = "cardsTraded";
 	private static final String KEY_GRADED = "gradedCards";
-	private static final String KEY_FREE_CARDS = "freeCards";
+	private static final String KEY_FREE_GRADES = "freeGrades";
 	private static final String KEY_STARTER_GIVEN = "starterCardsGiven";
-	private static final String KEY_RANDOM_STARTER_GIVEN = "randomStarterCardsGiven";
+	private static final String KEY_JARS = "implingJars";
 	// When the log was last saved, to compare with the safety copy on disk.
 	private static final String KEY_SAVED_AT = "savedAt";
 	// Which of Death's postcards have been read. Shared by every account, since it's the player who reads them.
@@ -192,39 +192,36 @@ public class MonsterLogStorage
 			}
 		}
 
-		// Card points and cards. Missing just means none yet.
-		String tradedText = get(KEY_CARDS_TRADED);
+		// Impling jars the player caught and hasn't looted yet.
+		String jarsJson = get(KEY_JARS);
 
-		if (tradedText != null)
+		if (jarsJson != null)
 		{
 			try
 			{
-				data.cardsTraded = Math.max(0, Integer.parseInt(tradedText.trim()));
-			}
-			catch (NumberFormatException e)
-			{
-				stash(KEY_CARDS_TRADED, tradedText);
-			}
-		}
+				Map<String, Integer> loaded = gson.fromJson(jarsJson, KILLS_TYPE);
 
-		String freeText = get(KEY_FREE_CARDS);
-
-		if (freeText != null)
-		{
-			try
-			{
-				data.freeCards = Math.max(0, Integer.parseInt(freeText.trim()));
+				if (loaded != null)
+				{
+					for (Map.Entry<String, Integer> entry : loaded.entrySet())
+					{
+						if (entry.getValue() != null && entry.getValue() > 0)
+						{
+							data.jars.put(entry.getKey(), entry.getValue());
+						}
+					}
+				}
 			}
-			catch (NumberFormatException e)
+			catch (JsonParseException e)
 			{
-				stash(KEY_FREE_CARDS, freeText);
+				damaged = true;
+				stash(KEY_JARS, jarsJson);
 			}
 		}
 
 		data.starterGiven = "true".equalsIgnoreCase(get(KEY_STARTER_GIVEN));
-		data.randomStarterGiven = "true".equalsIgnoreCase(get(KEY_RANDOM_STARTER_GIVEN));
 
-		// Graded cards. If they can't be read, the cards themselves still load.
+		// Graded cards.
 		String gradedJson = get(KEY_GRADED);
 
 		if (gradedJson != null)
@@ -246,8 +243,18 @@ public class MonsterLogStorage
 			}
 			catch (JsonParseException e)
 			{
+				damaged = true;
 				stash(KEY_GRADED, gradedJson);
 			}
+		}
+
+		// Missing in a log from before points paid for grading: then it stays null.
+		String freeGradesJson = get(KEY_FREE_GRADES);
+
+		if (freeGradesJson != null)
+		{
+			data.freeGrades = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+			damaged |= readSet(KEY_FREE_GRADES, freeGradesJson, data.freeGrades);
 		}
 
 		damaged |= readSet(KEY_POINTED, get(KEY_POINTED), data.pointed);
@@ -269,6 +276,8 @@ public class MonsterLogStorage
 				stash(KEY_SAVED_AT, savedAtText);
 			}
 		}
+
+		data.savedAt = settingsSavedAt;
 
 		// The safety copy is written a few seconds after every change. If RuneLite was closed suddenly, its own
 		// settings can be minutes older than that copy, so the copy is checked every time, not only when the
@@ -304,11 +313,10 @@ public class MonsterLogStorage
 		set(KEY_RANK, String.valueOf(Rank.clamp(data.rank)));
 		set(KEY_POINTED, gson.toJson(data.pointed));
 		set(KEY_CARDS, gson.toJson(data.cards));
-		set(KEY_CARDS_TRADED, String.valueOf(Math.max(0, data.cardsTraded)));
 		set(KEY_GRADED, gson.toJson(data.graded));
-		set(KEY_FREE_CARDS, String.valueOf(Math.max(0, data.freeCards)));
+		set(KEY_FREE_GRADES, gson.toJson(freeGradesOf(data)));
 		set(KEY_STARTER_GIVEN, String.valueOf(data.starterGiven));
-		set(KEY_RANDOM_STARTER_GIVEN, String.valueOf(data.randomStarterGiven));
+		set(KEY_JARS, gson.toJson(data.jars));
 		set(KEY_HIDDEN, gson.toJson(data.hidden));
 		set(KEY_CUSTOM, gson.toJson(data.custom));
 
@@ -389,9 +397,32 @@ public class MonsterLogStorage
 		return data;
 	}
 
-	/** Merges "from" into "into": higher kill count wins, additions are kept, nothing is removed. */
+	/** The cards a log has graded for free. In a log from before points paid for grading, that is every graded card. */
+	private static Set<String> freeGradesOf(LogData data)
+	{
+		Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
+		if (data.freeGrades != null)
+		{
+			names.addAll(data.freeGrades);
+		}
+		else if (data.graded != null)
+		{
+			names.addAll(data.graded.keySet());
+		}
+
+		return names;
+	}
+
+	/**
+	 * Merges "from" into "into": higher kill count wins, additions are kept, nothing is removed. Only when "from" was
+	 * saved later (the safety copy after a crash) does it decide which of its cards are graded and how many impling
+	 * jars are left, since cards can be ungraded and jars looted.
+	 */
 	static void merge(LogData into, LogData from)
 	{
+		boolean newer = from.savedAt > into.savedAt;
+
 		if (from.kills != null)
 		{
 			for (Map.Entry<String, Integer> entry : from.kills.entrySet())
@@ -417,10 +448,20 @@ public class MonsterLogStorage
 			into.cards.addAll(from.cards);
 		}
 
-		into.cardsTraded = Math.max(into.cardsTraded, from.cardsTraded);
-		into.freeCards = Math.max(into.freeCards, from.freeCards);
 		into.starterGiven = into.starterGiven || from.starterGiven;
-		into.randomStarterGiven = into.randomStarterGiven || from.randomStarterGiven;
+
+		// Worked out before the graded cards are merged, since it depends on them in older logs.
+		Set<String> freeGrades = freeGradesOf(into);
+		freeGrades.addAll(freeGradesOf(from));
+		into.freeGrades = freeGrades;
+
+		if (newer && from.cards != null)
+		{
+			for (String name : from.cards)
+			{
+				into.graded.remove(name);
+			}
+		}
 
 		if (from.graded != null)
 		{
@@ -429,6 +470,22 @@ public class MonsterLogStorage
 				if (entry.getValue() != null)
 				{
 					into.graded.putIfAbsent(entry.getKey(), entry.getValue());
+				}
+			}
+		}
+
+		if (newer)
+		{
+			into.jars.clear();
+		}
+
+		if (from.jars != null)
+		{
+			for (Map.Entry<String, Integer> entry : from.jars.entrySet())
+			{
+				if (entry.getValue() != null && entry.getValue() > 0)
+				{
+					into.jars.merge(entry.getKey(), entry.getValue(), Math::max);
 				}
 			}
 		}

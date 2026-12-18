@@ -11,7 +11,7 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import javax.swing.JPanel;
 
-/** One trading card, drawn at any size. The picture is a placeholder until the real one has loaded. */
+/** One card, drawn at any size. The picture is a placeholder until the real one has loaded. */
 final class CardTile extends JPanel
 {
 	static final int WIDTH = 164;
@@ -154,8 +154,8 @@ final class CardTile extends JPanel
 	/** 0-49 brown, 50-99 purple, 100-199 red, 200+ gold. Unknown combat level counts as brown. */
 	private static Theme themeFor(CardArt.Info info)
 	{
-		int level = info == null ? 0 : info.combat;
-		return level >= 200 ? GOLD_THEME : level >= 100 ? RED : level >= 50 ? PURPLE : BROWN;
+		int tier = tier(info);
+		return tier >= 3 ? GOLD_THEME : tier == 2 ? RED : tier == 1 ? PURPLE : BROWN;
 	}
 
 	/** Combat levels above this get the holo foil card. */
@@ -850,16 +850,15 @@ final class CardTile extends JPanel
 		g.drawString(shown, x, y + (h + fm.getAscent() - fm.getDescent()) / 2);
 	}
 
-	/** 0 brown, 1 purple, 2 red, 3 gold. */
+	/** 0 brown, 1 purple, 2 red, 3 gold, 4 rainbow holo. */
+	static int tier(int combat)
+	{
+		return combat > HOLO_ABOVE ? 4 : combat >= 200 ? 3 : combat >= 100 ? 2 : combat >= 50 ? 1 : 0;
+	}
+
 	static int tier(CardArt.Info info)
 	{
-		if (isHolo(info))
-		{
-			return 4;
-		}
-
-		Theme t = themeFor(info);
-		return t == GOLD_THEME ? 3 : t == RED ? 2 : t == PURPLE ? 1 : 0;
+		return tier(info == null ? 0 : info.combat);
 	}
 
 	/** The bright color of a card's tier, used for glows and sparks. */
@@ -905,10 +904,7 @@ final class CardTile extends JPanel
 		return backPicture;
 	}
 
-	/**
-	 * The card back in its softer, dimmed look. Used for the empty slots in the card book and for the
-	 * roll animation, so both match.
-	 */
+	/** The card back in its softer, dimmed look, for the empty slots in the card book. */
 	static void paintSoftBack(Graphics2D g, int w, int h)
 	{
 		paintBack(g, w, h);
@@ -957,7 +953,7 @@ final class CardTile extends JPanel
 		}
 	}
 
-	/** The back of a card, shown while it is being rolled. The picture in the middle is monsterlog_cardback.png. */
+	/** The back of a card. The picture in the middle is monsterlog_cardback.png. */
 	static void paintBack(Graphics2D g, int w, int h)
 	{
 		double s = w / (double) WIDTH;

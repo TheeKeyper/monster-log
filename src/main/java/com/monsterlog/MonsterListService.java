@@ -119,6 +119,36 @@ public class MonsterListService
 		return list.names == null ? new LinkedHashSet<>() : cleaned(list.names);
 	}
 
+	/** The highest combat level, hitpoints and max hit (in that order) of the monsters on the starter list, by name. */
+	public Map<String, int[]> loadSnapshotFacts()
+	{
+		Map<String, int[]> facts = new LinkedHashMap<>();
+		StarterList list = readSnapshot();
+
+		if (list.names == null || list.combat == null || list.hitpoints == null || list.maxHit == null
+			|| list.combat.length != list.names.size() || list.hitpoints.length != list.names.size()
+			|| list.maxHit.length != list.names.size())
+		{
+			return facts;
+		}
+
+		int i = 0;
+
+		for (String name : list.names)
+		{
+			int[] numbers = {list.combat[i], list.hitpoints[i], list.maxHit[i]};
+			i++;
+
+			// All zeros means nothing is known about it yet.
+			if (numbers[0] > 0 || numbers[1] > 0 || numbers[2] > 0)
+			{
+				facts.put(NameUtil.normalize(name), numbers);
+			}
+		}
+
+		return facts;
+	}
+
 	/** Names the starter list leaves off on purpose (no hitpoints, or on the developer's exclude list). */
 	private Set<String> loadSnapshotExcluded()
 	{
@@ -566,5 +596,9 @@ public class MonsterListService
 		String generated;
 		Set<String> names;
 		Set<String> excluded;
+		// The highest combat level, hitpoints and max hit of each name, in the same order as the names (0 if it has none).
+		int[] combat;
+		int[] hitpoints;
+		int[] maxHit;
 	}
 }

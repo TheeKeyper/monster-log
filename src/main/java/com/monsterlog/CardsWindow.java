@@ -7,7 +7,9 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -18,21 +20,23 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import java.awt.Window;
 
-/** Your trading cards: points, Draw, Trade, and your cards in a card book. */
+/** Your card collection: points, grading, and your cards in a card book. */
 final class CardsWindow extends JDialog
 {
 	private static final Color GOLD = new Color(226, 180, 60);
 
+	// The card tiers, in the order CardTile.tier() numbers them.
+	private static final String[] TIERS = {"Bronze", "Amethyst", "Ruby", "Gold", "Rainbow holographic"};
+	private static final String[] TIER_LEVELS = {"0-49", "50-99", "100-199", "200-350", "351+"};
+	private static final String[] TIER_COLORS = {"#c8925a", "#b07ee0", "#ee6a6a", "#f0c040", "#7fd8ff"};
+
 	private final MonsterLogPlugin plugin;
 	private final JLabel pointsLabel = new JLabel();
 	private final JLabel noteLabel = new JLabel();
-	private final JLabel poolLabel = new JLabel();
+	private final JLabel yourCardsLabel = new JLabel();
 	private final JLabel collectedLabel = new JLabel("", JLabel.RIGHT);
-	private final JLabel possibleLabel = new JLabel("", JLabel.RIGHT);
-	private final JButton rollButton = new JButton("Draw a random card");
-	private final JButton rollNamedButton = new JButton("Draw by name");
-	private final JButton exchangeButton = new JButton("Trade for a random card");
-	private final JButton exchangeNamedButton = new JButton("Trade by name");
+	private final JLabel gradedLabel = new JLabel("", JLabel.RIGHT);
+	private final JButton gradeButton = new JButton("Grade a card");
 	private final CardBookPanel book;
 	private final JButton firstButton = new JButton("\u00AB First page");
 	private final JButton prevButton = new JButton("\u2039 Back");
@@ -58,26 +62,25 @@ final class CardsWindow extends JDialog
 			return new Dimension(Math.max(padding + widest, 170), d.height);
 		}
 	};
-	private final JPanel exchangeBar = new JPanel(new BorderLayout(8, 0));
-	private final JLabel exchangeText = new JLabel();
-	private final JButton confirmButton = new JButton("Trade");
+	private final JPanel gradeBar = new JPanel(new BorderLayout(8, 0));
+	private final JLabel gradeText = new JLabel();
+	private final JButton confirmButton = new JButton("Grade it");
 	private final JButton cancelButton = new JButton("Cancel");
 
 	private static final String[] SORTS = {
 		"Name (A to Z)", "Name (Z to A)", "Combat level (high to low)", "Combat level (low to high)",
-		"Kills (most first)", "Hitpoints (high to low)", "Max hit (high to low)"
+		"Kills (most first)", "Hitpoints (high to low)", "Max hit (high to low)", "Graded cards first"
 	};
 	private final JComboBox<String> sortBox = new JComboBox<>(SORTS);
 	private int refreshes = 0;
 
-	private boolean exchanging = false;
-	// Whether the trade under way is for a card chosen by name, not a random one.
-	private boolean exchangingByName = false;
+	// True while the player is choosing a card to grade, and the card picked so far.
+	private boolean grading = false;
 	private String selected = null;
 
 	CardsWindow(Window owner, MonsterLogPlugin plugin)
 	{
-		super(owner, "Trading cards", ModalityType.MODELESS);
+		super(owner, "Card collection", ModalityType.MODELESS);
 		this.plugin = plugin;
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
@@ -86,11 +89,9 @@ final class CardsWindow extends JDialog
 			@Override
 			public void cardClicked(String name)
 			{
-				if (exchanging)
+				if (grading)
 				{
-					selected = name;
-					updateExchangeBar();
-					update();
+					pick(name);
 				}
 				else
 				{
@@ -108,54 +109,50 @@ final class CardsWindow extends JDialog
 		JPanel content = new OsrsStyle.StonePanel(new BorderLayout(0, 8));
 		content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
 
-		JLabel title = new JLabel("Trading cards");
+		JLabel title = new JLabel("Card collection");
 		title.setForeground(OsrsStyle.ORANGE);
 		title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
 
 		pointsLabel.setForeground(OsrsStyle.YELLOW);
 		pointsLabel.setFont(pointsLabel.getFont().deriveFont(Font.BOLD, 16f));
 		noteLabel.setForeground(OsrsStyle.TEXT);
-		poolLabel.setForeground(GOLD);
+		yourCardsLabel.setForeground(OsrsStyle.WHITE);
 
 		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		buttons.setOpaque(false);
-		buttons.add(rollButton);
-		buttons.add(Box.createHorizontalStrut(6));
-		buttons.add(rollNamedButton);
-		buttons.add(Box.createHorizontalStrut(6));
-		buttons.add(exchangeButton);
-		buttons.add(Box.createHorizontalStrut(6));
-		buttons.add(exchangeNamedButton);
+		buttons.add(gradeButton);
 
 		JPanel top = new JPanel();
 		top.setOpaque(false);
 		top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-		JLabel rulesLabel = new JLabel("Every new monster/NPC green logged earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be turned in for a trading card.");
+		JLabel rulesLabel = new JLabel("<html>Every new monster/NPC you green log gives you its card and 1 point.</html>");
 		rulesLabel.setForeground(OsrsStyle.WHITE);
-		JLabel tiersLabel = new JLabel("<html>Card tiers by combat level: <font color='#c8925a'>Bronze 0-49</font>, "
-			+ "<font color='#b07ee0'>Amethyst 50-99</font>, <font color='#ee6a6a'>Ruby 100-199</font>, "
-			+ "<font color='#f0c040'>Gold 200-350</font>, <font color='#7fd8ff'>Rainbow holographic 351+</font></html>");
+		JLabel gradingLabel = new JLabel("<html>Pay " + CardBook.POINTS_PER_GRADE + " points to have any card graded. It comes back as a "
+			+ "<font color='#f0c040'>Gem Mint 10</font> in a protective case.</html>");
+		gradingLabel.setForeground(OsrsStyle.WHITE);
+		List<String> levels = new ArrayList<>();
+
+		for (int i = 0; i < TIERS.length; i++)
+		{
+			levels.add(inTierColor(i, TIERS[i] + " " + TIER_LEVELS[i]));
+		}
+
+		JLabel tiersLabel = new JLabel("<html>Card tiers by combat level: " + String.join(", ", levels) + "</html>");
 		tiersLabel.setForeground(OsrsStyle.WHITE);
-		JLabel gradedLabel = new JLabel("<html>Every draw or trade has a "
-			+ Math.round(CardBook.GRADED_CHANCE * 100) + "% chance to give a <font color='#f0c040'>Gem Mint 10 graded card</font> in a protective case.</html>");
-		gradedLabel.setForeground(OsrsStyle.WHITE);
-		JLabel tradedLabel = new JLabel("Cards you trade in go back in the pool, so you can draw or trade for them again later. By name works for green logged monsters only.");
-		tradedLabel.setForeground(OsrsStyle.WHITE);
-		// Points and the draws note share one line so the card book keeps its room.
+		// Points and the note about grading share one line so the card book keeps its room.
 		JPanel pointsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
 		pointsRow.setOpaque(false);
 		pointsRow.add(pointsLabel);
 		pointsRow.add(Box.createHorizontalStrut(14));
 		pointsRow.add(noteLabel);
 		pointsRow.setAlignmentX(LEFT_ALIGNMENT);
-		for (javax.swing.JComponent l : new javax.swing.JComponent[]{title, pointsRow, rulesLabel, tiersLabel, gradedLabel, tradedLabel, poolLabel})
+		for (javax.swing.JComponent l : new javax.swing.JComponent[]{title, pointsRow, rulesLabel, gradingLabel, tiersLabel, yourCardsLabel})
 		{
 			l.setAlignmentX(LEFT_ALIGNMENT);
 			top.add(l);
 			top.add(Box.createVerticalStrut(4));
 		}
 
-		// The buttons get the full width of the window, so all four still fit when it is narrow.
 		JPanel controls = new JPanel();
 		controls.setOpaque(false);
 		controls.setLayout(new BoxLayout(controls, BoxLayout.Y_AXIS));
@@ -176,38 +173,39 @@ final class CardsWindow extends JDialog
 		sortRow.setAlignmentX(LEFT_ALIGNMENT);
 		controls.add(sortRow);
 
-		exchangeBar.setBackground(new Color(60, 50, 30));
-		exchangeBar.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-		exchangeText.setForeground(Color.WHITE);
-		JPanel exchangeButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-		exchangeButtons.setOpaque(false);
-		exchangeButtons.add(confirmButton);
-		exchangeButtons.add(cancelButton);
-		exchangeBar.add(exchangeText, BorderLayout.CENTER);
-		exchangeBar.add(exchangeButtons, BorderLayout.EAST);
-		exchangeBar.setVisible(false);
+		gradeBar.setBackground(new Color(60, 50, 30));
+		gradeBar.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+		gradeText.setForeground(Color.WHITE);
+		JPanel gradeButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+		gradeButtons.setOpaque(false);
+		gradeButtons.add(confirmButton);
+		gradeButtons.add(cancelButton);
+		gradeBar.add(gradeText, BorderLayout.CENTER);
+		gradeBar.add(gradeButtons, BorderLayout.EAST);
+		gradeBar.setVisible(false);
 
 		JPanel north = new JPanel(new BorderLayout());
 		north.setOpaque(false);
 		north.add(top, BorderLayout.CENTER);
 
-		// In the open space at the top right: how many cards you have out of all you can get.
+		// In the open space at the top right: how many cards you have out of all there are, and how many are graded.
 		collectedLabel.setForeground(OsrsStyle.ORANGE);
 		collectedLabel.setFont(collectedLabel.getFont().deriveFont(Font.BOLD, 32f));
-		possibleLabel.setForeground(OsrsStyle.TEXT);
+		gradedLabel.setForeground(GOLD);
+		gradedLabel.setFont(gradedLabel.getFont().deriveFont(Font.BOLD, 16f));
 		JPanel totals = new JPanel();
 		totals.setOpaque(false);
 		totals.setLayout(new BoxLayout(totals, BoxLayout.Y_AXIS));
 		collectedLabel.setAlignmentX(RIGHT_ALIGNMENT);
-		possibleLabel.setAlignmentX(RIGHT_ALIGNMENT);
+		gradedLabel.setAlignmentX(RIGHT_ALIGNMENT);
 		totals.add(collectedLabel);
-		totals.add(possibleLabel);
+		totals.add(gradedLabel);
 		totals.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 8));
 		north.add(totals, BorderLayout.EAST);
 		JPanel below = new JPanel(new BorderLayout(0, 8));
 		below.setOpaque(false);
 		below.add(controls, BorderLayout.CENTER);
-		below.add(exchangeBar, BorderLayout.SOUTH);
+		below.add(gradeBar, BorderLayout.SOUTH);
 		north.add(below, BorderLayout.SOUTH);
 
 		JPanel nav = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
@@ -261,12 +259,9 @@ final class CardsWindow extends JDialog
 		pageField.addActionListener(e -> goToTypedPage());
 		bindKey("LEFT", book::previous);
 		bindKey("RIGHT", book::next);
-		rollButton.addActionListener(e -> roll());
-		rollNamedButton.addActionListener(e -> rollNamed());
-		exchangeButton.addActionListener(e -> startExchange(false));
-		exchangeNamedButton.addActionListener(e -> startExchange(true));
-		confirmButton.addActionListener(e -> confirmExchange());
-		cancelButton.addActionListener(e -> stopExchange());
+		gradeButton.addActionListener(e -> startGrading());
+		confirmButton.addActionListener(e -> confirmGrading());
+		cancelButton.addActionListener(e -> stopGrading());
 
 		int screenHeight = java.awt.Toolkit.getDefaultToolkit().getScreenSize().height;
 		int screenWidth = java.awt.Toolkit.getDefaultToolkit().getScreenSize().width;
@@ -277,122 +272,87 @@ final class CardsWindow extends JDialog
 		update();
 	}
 
+	private static String inTierColor(int tier, String text)
+	{
+		return "<font color='" + TIER_COLORS[tier] + "'>" + text + "</font>";
+	}
+
 	/** Re-reads points and cards from the plugin. */
 	void update()
 	{
 		List<String> owned = sorted(plugin.cardNames());
-
-		if (selected != null && !owned.contains(selected))
-		{
-			selected = null;
-		}
-
+		int cost = CardBook.POINTS_PER_GRADE;
 		int points = plugin.cardPoints();
-		int rolls = points / CardBook.POINTS_PER_CARD;
-		pointsLabel.setText(points + (points == 1 ? " point" : " points") + "  •  " + owned.size() + (owned.size() == 1 ? " card" : " cards"));
+		int graded = plugin.cardsGraded();
+		int ungraded = owned.size() - graded;
+		boolean canGrade = plugin.canGradeCard();
 
-		boolean canRoll = plugin.canRollCard();
-
-		boolean greenOnly = plugin.drawGreenOnly();
-		poolLabel.setText(greenOnly ? "Drawing from: green logged monsters only" : "");
-		poolLabel.setVisible(greenOnly);
-
-		if (rolls > 0 && plugin.cardPoolEmpty())
+		// The points or the picked card are gone, for example after logging out or switching accounts.
+		if (grading && (!canGrade || (selected != null && !owned.contains(selected))))
 		{
-			noteLabel.setText("Every green logged monster already has a card. Log more to draw.");
-		}
-		else if (rolls > 0)
-		{
-			noteLabel.setText("Enough for " + rolls + (rolls == 1 ? " draw" : " draws") + " (" + CardBook.POINTS_PER_CARD + " points each)");
-		}
-		else
-		{
-			int needed = CardBook.POINTS_PER_CARD - points;
-			noteLabel.setText(needed + (needed == 1 ? " more point" : " more points") + " for your next card");
+			grading = false;
+			selected = null;
+			gradeBar.setVisible(false);
 		}
 
-		rollButton.setEnabled(canRoll && !exchanging);
-		rollButton.setToolTipText(points < CardBook.POINTS_PER_CARD ? "You need " + CardBook.POINTS_PER_CARD + " points to draw a card."
-			: plugin.cardPoolEmpty() ? "No monster left to draw a card for." : "Spend " + CardBook.POINTS_PER_CARD + " points to draw a random new card.");
-		exchangeButton.setEnabled(!owned.isEmpty() && plugin.canTradeCards() && !exchanging);
-		exchangeButton.setToolTipText("Trade in a card, get " + CardBook.POINTS_PER_CARD + " points back and draw a new one. Trade as often as you like.");
-
-		// By name: only green logged monsters you don't have a card for yet.
-		boolean anyByName = !plugin.cardsByName().isEmpty();
-		String noneByName = "No green logged monster left without a card. Log more to pick one by name.";
-		rollNamedButton.setEnabled(points >= CardBook.POINTS_PER_CARD && anyByName && !exchanging);
-		rollNamedButton.setToolTipText(points < CardBook.POINTS_PER_CARD ? "You need " + CardBook.POINTS_PER_CARD + " points to draw a card."
-			: anyByName ? "Spend " + CardBook.POINTS_PER_CARD + " points on the card of a green logged monster you choose." : noneByName);
-		exchangeNamedButton.setEnabled(!owned.isEmpty() && anyByName && !exchanging);
-		exchangeNamedButton.setToolTipText(anyByName ? "Trade in a card for the card of a green logged monster you choose." : noneByName);
+		pointsLabel.setText(String.format("%,d", points) + (points == 1 ? " point" : " points"));
 
 		if (owned.isEmpty())
 		{
-			noteLabel.setText(noteLabel.getText() + " \u2022 No cards yet");
+			// Everyone has starter cards, so this only happens when nobody is logged in.
+			noteLabel.setText("Log in to see your cards");
+		}
+		else if (ungraded == 0)
+		{
+			noteLabel.setText("Every card you have is graded");
+		}
+		else if (canGrade)
+		{
+			int enoughFor = Math.min(points / cost, ungraded);
+			noteLabel.setText("Enough to grade " + enoughFor + (enoughFor == 1 ? " card" : " cards"));
+		}
+		else
+		{
+			int needed = cost - points;
+			noteLabel.setText(needed + (needed == 1 ? " more point" : " more points") + " to grade a card");
 		}
 
-		// You can collect one card per 5 monsters, but every monster in the game has a card design.
-		int canCollect = Math.max(plugin.cardTotal(), owned.size());
-		int designs = Math.max(plugin.cardDesigns(), owned.size());
-		collectedLabel.setText(owned.size() + " of " + canCollect + " collected");
-		possibleLabel.setText(String.format("%,d different cards possible", designs));
-		book.setCards(owned, plugin.cardTotal());
-		book.setSelected(exchanging ? selected : null);
+		gradeButton.setEnabled(canGrade && !grading);
+		gradeButton.setToolTipText(canGrade ? "Pay " + cost + " points to turn a card into a Gem Mint 10 in a protective case."
+			: points < cost ? "You need " + cost + " points to grade a card." : "Every card you have is graded.");
+
+		collectedLabel.setText(String.format("%,d of %,d collected", owned.size(), Math.max(plugin.cardTotal(), owned.size())));
+		gradedLabel.setText(String.format("%,d graded", graded));
+		showTiers(owned);
+		book.setCards(owned);
+		book.setSelected(selected);
 	}
 
-	/** The cards in the order picked in the Sort by box. Facts that haven't loaded yet sort last. */
-	private List<String> sorted(List<String> names)
+	/** "Your cards: 3 Bronze, 2 Amethyst", leaving out the tiers without a card. */
+	private void showTiers(List<String> owned)
 	{
-		List<String> list = new ArrayList<>(names);
-		int mode = Math.max(0, sortBox.getSelectedIndex());
-		Comparator<String> byName = String.CASE_INSENSITIVE_ORDER;
-
-		if (mode == 0)
-		{
-			list.sort(byName);
-			return list;
-		}
-
-		if (mode == 1)
-		{
-			list.sort(byName.reversed());
-			return list;
-		}
-
+		int[] counts = new int[TIERS.length];
 		boolean missing = false;
 
-		for (String name : list)
+		for (String name : owned)
 		{
-			if (mode != 4 && plugin.cardInfo(name) == null)
+			counts[CardTile.tier(plugin.cardStat(name, 0))]++;
+			missing |= !plugin.cardStatsKnown(name);
+		}
+
+		List<String> parts = new ArrayList<>();
+
+		for (int i = 0; i < counts.length; i++)
+		{
+			if (counts[i] > 0)
 			{
-				missing = true;
+				parts.add(inTierColor(i, String.format("%,d ", counts[i]) + TIERS[i]));
 			}
 		}
 
-		Comparator<String> order;
+		yourCardsLabel.setText("<html>Your cards: " + (parts.isEmpty() ? "none yet" : String.join(", ", parts)) + "</html>");
 
-		switch (mode)
-		{
-			case 2:
-				order = Comparator.comparingInt((String n) -> stat(n, 0)).reversed();
-				break;
-			case 3:
-				order = Comparator.comparingInt((String n) -> stat(n, 0) <= 0 ? Integer.MAX_VALUE : stat(n, 0));
-				break;
-			case 4:
-				order = Comparator.comparingInt((String n) -> plugin.cardKills(n)).reversed();
-				break;
-			case 5:
-				order = Comparator.comparingInt((String n) -> stat(n, 1)).reversed();
-				break;
-			default:
-				order = Comparator.comparingInt((String n) -> stat(n, 2)).reversed();
-				break;
-		}
-
-		list.sort(order.thenComparing(byName));
-
-		// Card facts arrive a moment after the pictures, so look again shortly (a few times at most).
+		// A brand new monster's numbers arrive a moment after its picture, so look again shortly (a few times at most).
 		if (missing && refreshes < 4 && isShowing())
 		{
 			refreshes++;
@@ -400,22 +360,49 @@ final class CardsWindow extends JDialog
 			timer.setRepeats(false);
 			timer.start();
 		}
+	}
 
+	/** The cards in the order picked in the Sort by box. */
+	private List<String> sorted(List<String> names)
+	{
+		List<String> list = new ArrayList<>(names);
+		int mode = Math.max(0, sortBox.getSelectedIndex());
+		Comparator<String> byName = String.CASE_INSENSITIVE_ORDER;
+
+		if (mode <= 1)
+		{
+			list.sort(mode == 0 ? byName : byName.reversed());
+			return list;
+		}
+
+		// Read once up front: a card's own facts can arrive from the wiki while the list is being sorted.
+		Map<String, Integer> keys = new HashMap<>();
+
+		for (String name : list)
+		{
+			keys.put(name, sortKey(name, mode));
+		}
+
+		list.sort(Comparator.comparing((String name) -> keys.get(name)).thenComparing(byName));
 		return list;
 	}
 
-	/** One of a card's facts: 0 combat level, 1 hitpoints, 2 max hit. Cards without it count as -1. */
-	private int stat(String name, int which)
+	/** Where a card belongs for one of the SORTS: the lowest comes first. Cards without the number come last. */
+	private int sortKey(String name, int mode)
 	{
-		CardArt.Info info = plugin.cardInfo(name);
-
-		if (info == null)
+		if (mode == 4)
 		{
-			return -1;
+			return -plugin.cardKills(name);
 		}
 
-		int value = which == 0 ? info.combat : which == 1 ? info.hitpoints : info.maxHit;
-		return value > 0 ? value : -1;
+		if (mode == 7)
+		{
+			return plugin.cardGrade(name) != null ? 0 : 1;
+		}
+
+		// Combat level is sorted both ways; hitpoints and max hit only from high to low.
+		int value = plugin.cardStat(name, mode <= 3 ? 0 : mode == 5 ? 1 : 2);
+		return value <= 0 ? Integer.MAX_VALUE : mode == 3 ? value : -value;
 	}
 
 	/** Every time the window is opened, the binder starts shut, then opens by itself after 12 seconds (or sooner with the button). */
@@ -431,6 +418,8 @@ final class CardsWindow extends JDialog
 
 		if (opening)
 		{
+			refreshes = 0;
+			stopGrading();
 			// Not showing yet, so this snaps shut without animating.
 			book.setClosed(true);
 		}
@@ -492,117 +481,89 @@ final class CardsWindow extends JDialog
 		});
 	}
 
-	private void roll()
+	private void startGrading()
 	{
-		String card = plugin.rollCard();
-
-		if (card == null)
+		// The cards have to be in view to pick one.
+		if (book.isClosed())
 		{
-			update();
-			return;
-		}
-
-		showReveal(card);
-	}
-
-	private void rollNamed()
-	{
-		String name = CardNamePicker.pick(this, "Draw by name",
-			"Type the name of a monster you've green logged. It costs " + CardBook.POINTS_PER_CARD + " points.", null, plugin.cardsByName(), "Draw it");
-
-		if (name != null && plugin.drawCard(name))
-		{
-			showReveal(name);
-		}
-	}
-
-	private void startExchange(boolean byName)
-	{
-		exchanging = true;
-		exchangingByName = byName;
-		confirmButton.setText(byName ? "Choose new card" : "Trade");
-		selected = null;
-		updateExchangeBar();
-		exchangeBar.setVisible(true);
-		update();
-	}
-
-	private void stopExchange()
-	{
-		exchanging = false;
-		selected = null;
-		exchangeBar.setVisible(false);
-		update();
-	}
-
-	private void updateExchangeBar()
-	{
-		exchangeText.setText(selected == null ? "Click the card you want to trade" : "Trade: " + selected);
-		confirmButton.setEnabled(selected != null);
-	}
-
-	private void confirmExchange()
-	{
-		if (selected == null)
-		{
-			return;
-		}
-
-		String title = exchangingByName ? "Trade by name" : "Trade for a random card";
-		String warning = plugin.cardGrade(selected) != null ? "This card is graded. Its case is lost if you trade it in." : null;
-		String want = null;
-
-		if (exchangingByName)
-		{
-			want = CardNamePicker.pick(this, title, "Trade in " + selected + " for which green logged monster? Type its name.", warning,
-				plugin.cardsByName(), "Trade it in");
-
-			if (want == null)
+			if (autoOpen != null)
 			{
-				return;
+				autoOpen.stop();
 			}
+
+			book.setClosed(false);
 		}
-		else if (!OsrsStyle.confirm(this, title,
-			messageText("Trade in " + selected + "? You get " + CardBook.POINTS_PER_CARD + " points back and draw a new card.", warning),
-			"Trade it in", "Cancel"))
+
+		grading = true;
+		selected = null;
+		gradeText.setText("Click the card you want to grade");
+		confirmButton.setEnabled(false);
+		gradeBar.setVisible(true);
+		update();
+	}
+
+	/** A card was clicked while choosing one to grade. */
+	private void pick(String name)
+	{
+		boolean graded = plugin.cardGrade(name) != null;
+		selected = graded ? null : name;
+		gradeText.setText(graded ? name + " is already graded. Click another card."
+			: "Grade " + name + " for " + CardBook.POINTS_PER_GRADE + " points? You can ungrade it any time and get the "
+				+ CardBook.POINTS_PER_GRADE + " points back.");
+		confirmButton.setEnabled(!graded);
+		book.setSelected(selected);
+	}
+
+	private void stopGrading()
+	{
+		grading = false;
+		selected = null;
+		gradeBar.setVisible(false);
+		update();
+	}
+
+	private void confirmGrading()
+	{
+		String name = selected;
+		stopGrading();
+
+		if (name == null || !plugin.gradeCard(name))
 		{
 			return;
 		}
 
-		CardBook.ExchangeResult result = plugin.exchangeCard(selected, want);
-		stopExchange();
-
-		if (result.status == CardBook.ExchangeStatus.OK && result.newCard != null)
-		{
-			showReveal(result.newCard);
-		}
-		else
-		{
-			String reason = result.status == CardBook.ExchangeStatus.NOTHING_TO_ROLL
-				? (plugin.drawGreenOnly() ? "there is no green logged monster left without a card" : "there is no monster left without a card")
-				: result.status.name().toLowerCase().replace('_', ' ');
-			OsrsStyle.info(this, title, messageText("The trade didn't go through (" + reason + ").", null));
-		}
-	}
-
-	private void showReveal(String name)
-	{
-		if (plugin.rollAnimationEnabled())
+		if (plugin.gradingAnimationEnabled())
 		{
 			new CardRevealDialog(this, plugin, name).setVisible(true);
 		}
 		else
 		{
-			showBig(name, "New card!");
+			OsrsStyle.info(this, "Card", bigCard(name, "Gem Mint 10!"));
 		}
 	}
 
+	/** Shows a card enlarged. A graded card can also be taken out of its case here. */
 	private void showBig(String name)
 	{
-		showBig(name, name);
+		JPanel card = bigCard(name, name);
+
+		if (plugin.cardGrade(name) == null)
+		{
+			OsrsStyle.info(this, "Card", card);
+			return;
+		}
+
+		String back = CardBook.POINTS_PER_GRADE + " points back";
+
+		if (OsrsStyle.infoOr(this, "Card", card, "Ungrade (receive " + back + ")")
+			&& OsrsStyle.confirm(this, "Ungrade", "Take " + name + " out of its case? You get " + back
+				+ ". You keep the card, and you can grade it again later.", "Ungrade", "Cancel"))
+		{
+			plugin.ungradeCard(name);
+		}
 	}
 
-	private void showBig(String name, String heading)
+	private JPanel bigCard(String name, String heading)
 	{
 		JPanel box = new JPanel(new BorderLayout(0, 8));
 		JLabel label = new JLabel(heading, JLabel.CENTER);
@@ -612,34 +573,6 @@ final class CardsWindow extends JDialog
 		JPanel center = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
 		center.add(new CardTile(plugin, name, plugin.cardKills(name), 2));
 		box.add(center, BorderLayout.CENTER);
-		OsrsStyle.info(this, "Trading card", box);
-	}
-
-	/** Pop-up message text, a bit bigger than the default. One line per \n, plus an optional red warning line. */
-	private static javax.swing.JComponent messageText(String text, String warning)
-	{
-		JPanel box = new JPanel();
-		box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-		box.setOpaque(false);
-		for (String line : text.split("\n"))
-		{
-			JLabel l = new JLabel(line);
-			l.setForeground(OsrsStyle.WHITE);
-			l.setFont(l.getFont().deriveFont(16f));
-			l.setAlignmentX(LEFT_ALIGNMENT);
-			box.add(l);
-		}
-
-		if (warning != null)
-		{
-			JLabel l = new JLabel(warning);
-			l.setForeground(OsrsStyle.RED);
-			l.setFont(l.getFont().deriveFont(16f));
-			l.setAlignmentX(LEFT_ALIGNMENT);
-			box.add(Box.createVerticalStrut(6));
-			box.add(l);
-		}
-
 		return box;
 	}
 

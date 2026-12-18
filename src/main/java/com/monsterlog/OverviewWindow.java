@@ -41,7 +41,7 @@ final class OverviewWindow extends JDialog
 	private final JLabel killsNumber = label("", 32f, Font.BOLD, Color.WHITE);
 	private final JLabel pointsNumber = label("", 32f, Font.BOLD, new Color(226, 180, 60));
 	private final JLabel cardsNumber = label("", 32f, Font.BOLD, Color.WHITE);
-	private final JLabel tradedNumber = label("", 32f, Font.BOLD, Color.WHITE);
+	private final JLabel gradedNumber = label("", 32f, Font.BOLD, Color.WHITE);
 	private final JLabel lootNumber = label("", 32f, Font.BOLD, OsrsStyle.ORANGE);
 	private final JLabel lootFrom = label("", 16f, Font.PLAIN, OsrsStyle.TEXT);
 	private final JLabel topTitle = label("Top kills", 16f, Font.BOLD, Color.WHITE);
@@ -52,7 +52,7 @@ final class OverviewWindow extends JDialog
 	private Map<String, Integer> lastKills;
 	private Map<String, Long> lastLoot;
 
-	// The points and cards boxes, and the gap under them. Hidden along with the trading cards.
+	// The points and cards boxes, and the gap under them. Hidden along with the card collection.
 	private final JPanel cardsRow = cardsRow();
 	private final java.awt.Component cardsGap = Box.createVerticalStrut(8);
 
@@ -184,7 +184,7 @@ final class OverviewWindow extends JDialog
 		row.setAlignmentX(LEFT_ALIGNMENT);
 		row.add(numberCard(pointsNumber, "Points earned"));
 		row.add(numberCard(cardsNumber, "Cards earned"));
-		row.add(numberCard(tradedNumber, "Cards traded"));
+		row.add(numberCard(gradedNumber, "Cards graded"));
 		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 76));
 		return row;
 	}
@@ -239,7 +239,7 @@ final class OverviewWindow extends JDialog
 
 	/** Refreshes everything. Call on the Swing thread. */
 	void update(int done, int total, Map<String, Integer> killCounts, Map<String, Long> loot, int pointsEarned, int cardsEarned,
-		int cardsTraded)
+		int cardsGraded)
 	{
 		NumberFormat nf = NumberFormat.getIntegerInstance();
 		double fraction = total == 0 ? 0 : (double) done / total;
@@ -249,7 +249,7 @@ final class OverviewWindow extends JDialog
 		bar.setFraction(fraction);
 		pointsNumber.setText(nf.format(pointsEarned));
 		cardsNumber.setText(nf.format(cardsEarned));
-		tradedNumber.setText(nf.format(cardsTraded));
+		gradedNumber.setText(nf.format(cardsGraded));
 
 		long sum = 0;
 

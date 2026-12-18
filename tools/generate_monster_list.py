@@ -15,6 +15,10 @@ What goes on the list:
 The wiki's own "removed content" tags are NOT used: you decide what to
 exclude. Names left off are written to the "excluded" list in the output, so
 the plugin's own weekly wiki check doesn't add them back.
+
+The output also has three lists of numbers in the same order as the names:
+"combat", "hitpoints" and "maxHit". The card book counts and sorts cards with
+them before a card's own facts have loaded.
 """
 import argparse
 import datetime
@@ -70,6 +74,25 @@ def has_hitpoints(wikitext):
     return False
 
 
+_FACT = re.compile(r"^\s*\|\s*(combat|hitpoints|max ?hit)\d*[ \t]*=(.*)$", re.IGNORECASE | re.MULTILINE)
+
+
+def read_facts(wikitext):
+    """[combat level, hitpoints, max hit]: the highest of each in the monster infobox.
+    None if the page has no monster infobox. Same rule as CardArt.java in the plugin."""
+    intro = re.split(r"^==", wikitext or "", maxsplit=1, flags=re.MULTILINE)[0]
+    if "infobox monster" not in intro.lower():
+        return None
+    best = {"combat": 0, "hitpoints": 0, "maxhit": 0}
+    for field, value in _FACT.findall(intro):
+        field = field.lower().replace(" ", "")
+        for number in re.findall(r"\d[\d,]*", value):
+            number = int(number.replace(",", ""))
+            if number < 10_000_000:
+                best[field] = max(best[field], number)
+    return [best["combat"], best["hitpoints"], best["maxhit"]]
+
+
 def load_overrides(path):
     if not path or not os.path.exists(path):
         return set(), set()
@@ -113,14 +136,21 @@ def fetch_template_pages(template, user_agent, get, pause):
 
 
 def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pause=0.5):
-    """Returns (names, excluded), both sorted lists that don't overlap."""
+    """Returns (names, excluded, facts): two sorted lists that don't overlap, and read_facts for each name."""
     with_hp, without_hp = set(), set()
+    found = {}  # name -> (how good the page is, facts); the lowest number wins
 
     for title, text in fetch_pages(user_agent, get, pause):
         name = normalize(strip_disambiguation(title))
         if not name:
             continue
         (with_hp if has_hitpoints(text) else without_hp).add(name)
+
+        # A name can have several pages. The plugin's cards use "Name (monster)", then "Name", then any other.
+        facts = read_facts(text)
+        rank = 0 if title.lower().endswith("(monster)") else 1 if title == strip_disambiguation(title) else 2
+        if facts and any(facts) and (name not in found or rank < found[name][0]):
+            found[name] = (rank, facts)
 
     # A name with several pages (versions) stays if any of them has hitpoints.
     without_hp -= with_hp
@@ -129,7 +159,17 @@ def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pau
     excluded = (without_hp | set(exclude)) - names
 
     key = str.casefold
-    return sorted(names, key=key), sorted(excluded, key=key)
+    names = sorted(names, key=key)
+    return names, sorted(excluded, key=key), [found[n][1] if n in found else [0, 0, 0] for n in names]
+
+
+def to_json(names, excluded, facts):
+    """The file's text: one name on each line, then each list of numbers on a line of its own."""
+    text = json.dumps({"generated": datetime.date.today().isoformat(), "names": names, "excluded": excluded},
+                      ensure_ascii=False, indent=1)
+    for i, key in enumerate(("combat", "hitpoints", "maxHit")):
+        text = text[:-2] + ",\n \"%s\": %s\n}" % (key, json.dumps([f[i] for f in facts], separators=(",", ":")))
+    return text + "\n"
 
 
 def main():
@@ -154,16 +194,14 @@ def main():
 
     try:
         include, exclude = load_overrides(args.overrides)
-        names, excluded = build(args.user_agent, include, exclude)
+        names, excluded, facts = build(args.user_agent, include, exclude)
 
         if len(names) < args.min_names:
             raise SystemExit("Only %d names found (expected at least %d). Not writing %s."
                              % (len(names), args.min_names, args.out))
 
         with open(args.out, "w", encoding="utf-8") as f:
-            json.dump({"generated": datetime.date.today().isoformat(), "names": names, "excluded": excluded},
-                      f, ensure_ascii=False, indent=1)
-            f.write("\n")
+            f.write(to_json(names, excluded, facts))
 
         print("Wrote %d names to %s (%d left off: no hitpoints or in your exclude list)"
               % (len(names), args.out, len(excluded)))

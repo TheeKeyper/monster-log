@@ -21,8 +21,9 @@ import javax.swing.JPanel;
 import javax.swing.Timer;
 
 /**
- * The "new card" pop-up. A card back drops in, shakes and glows, flips over and bursts into sparks in the
- * color of the card's tier. Skip (or a click) jumps to the end. It runs on a Swing timer, so it never blocks the game.
+ * The grading pop-up. The plain card drops in, shakes and glows, flips over and comes back in its protective case in a
+ * burst of sparks in the color of the card's tier. Skip (or a click) jumps to the end. It runs on a Swing timer, so it
+ * never blocks the game.
  */
 final class CardRevealDialog extends JDialog
 {
@@ -74,14 +75,14 @@ final class CardRevealDialog extends JDialog
 
 	CardRevealDialog(Window owner, MonsterLogPlugin plugin, String name)
 	{
-		super(owner, "Trading card", ModalityType.APPLICATION_MODAL);
+		super(owner, "Card", ModalityType.APPLICATION_MODAL);
 		this.plugin = plugin;
 		this.name = name;
 		this.waitForArt = plugin.cardArtEnabled();
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
 		Random random = new Random(name.hashCode());
-		int count = 36 + 14 * CardTile.tier(plugin.cardInfo(name)) + (plugin.cardGrade(name) != null ? 40 : 0);
+		int count = 76 + 14 * CardTile.tier(plugin.cardInfo(name));
 		sparks = new double[count][3];
 
 		for (double[] spark : sparks)
@@ -165,7 +166,7 @@ final class CardRevealDialog extends JDialog
 
 	private long shakeEnd()
 	{
-		return 1200 + 150L * CardTile.tier(plugin.cardInfo(name)) + (plugin.cardGrade(name) != null ? 500 : 0);
+		return 1700 + 150L * CardTile.tier(plugin.cardInfo(name));
 	}
 
 	/** Moves the animation to the given time (milliseconds since it started). Also used by tests. */
@@ -247,8 +248,8 @@ final class CardRevealDialog extends JDialog
 				glow = Math.max(0.25, 0.95 * (1 - (t - flipStart) / 1100.0));
 			}
 
-			// The flip: the back narrows to nothing, then the front widens.
-			boolean showFront = flipStart >= 0;
+			// The flip: the plain card narrows to nothing, then the graded one widens.
+			boolean showGraded = flipStart >= 0;
 			double scaleX = 1;
 
 			if (flipStart >= 0)
@@ -257,7 +258,7 @@ final class CardRevealDialog extends JDialog
 
 				if (u < 1)
 				{
-					showFront = u >= 0.5;
+					showGraded = u >= 0.5;
 					scaleX = u < 0.5 ? 1 - ease(u * 2) : ease((u - 0.5) * 2);
 				}
 			}
@@ -276,15 +277,8 @@ final class CardRevealDialog extends JDialog
 			cg.scale(Math.max(0.02, scaleX), 1);
 			cg.translate(-cw / 2.0, -ch / 2.0);
 
-			if (showFront)
-			{
-				CardTile.paintCard(cg, cw, ch, name, plugin.cardKills(name), picture, info, false, plugin.cardGrade(name));
-			}
-			else
-			{
-				CardTile.paintSoftBack(cg, cw, ch);
-			}
-
+			CardTile.paintCard(cg, cw, ch, name, plugin.cardKills(name), picture, info, false,
+				showGraded ? plugin.cardGrade(name) : null);
 			cg.dispose();
 
 			// Sparks after the flip.
@@ -312,7 +306,7 @@ final class CardRevealDialog extends JDialog
 				{
 					g.setFont(g.getFont().deriveFont(Font.BOLD, 16f));
 					FontMetrics fm = g.getFontMetrics();
-					String label = "New card!";
+					String label = "Gem Mint 10!";
 					g.setColor(tierColor);
 					g.drawString(label, (getWidth() - fm.stringWidth(label)) / 2, 26);
 				}

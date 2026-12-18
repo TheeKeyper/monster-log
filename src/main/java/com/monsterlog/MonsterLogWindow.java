@@ -334,7 +334,7 @@ final class MonsterLogWindow extends JDialog
 		middle.add(right, BorderLayout.CENTER);
 		content.add(middle, BorderLayout.CENTER);
 
-		// Page buttons under the book, the same as the Trading cards window.
+		// Page buttons under the book, the same as the Card collection window.
 		JPanel nav = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
 		nav.setOpaque(false);
 		pageLabel.setForeground(Color.WHITE);
@@ -495,7 +495,7 @@ final class MonsterLogWindow extends JDialog
 		else
 		{
 			lines.add(new String[]{"look it up on the wiki, view its", "1"});
-			lines.add(new String[]{"trading card or edit it", "1"});
+			lines.add(new String[]{"card or edit it", "1"});
 		}
 
 		lines.add(new String[]{"- Click a letter to turn to it", "0"});

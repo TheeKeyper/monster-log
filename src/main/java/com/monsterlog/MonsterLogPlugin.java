@@ -121,8 +121,12 @@ public class MonsterLogPlugin extends Plugin
 	private int rankReached = 0;
 	// Card points and cards for the current account.
 	private final CardBook cardBook = new CardBook();
-	private final java.util.Random random = new java.util.Random();
 	private CardArt cardArt;
+	// Combat level, hitpoints and max hit from the starter list, shown on cards until (or unless) the wiki's are downloaded.
+	private final Map<String, CardArt.Info> starterFacts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	// How many impling jars the player has caught and not looted yet, by impling. A bought jar looks exactly the same
+	// as a caught one, so this count is what tells whose loot a jar is.
+	private final Map<String, Integer> jars = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	private final Set<String> custom = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 	private final Set<String> hidden = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -135,7 +139,7 @@ public class MonsterLogPlugin extends Plugin
 	// Some monsters never drop loot on the ground, so their kills and loot are worked out from the inventory:
 	// - Harvest a dead sea monster: its loot goes straight into the inventory.
 	// - Catch an impling: a filled jar appears (a kill), or with bare hands its loot appears (a kill and loot).
-	// - Loot an impling jar: the items inside appear (loot for that impling).
+	// - Loot an impling jar: the items inside appear (loot for that impling, if the player caught the jar).
 	// After one of those clicks, the next new inventory items for a short while are matched to it. Client thread only.
 	private static final int ACTION_TICKS = 8;
 	private enum Action { HARVEST, CATCH, LOOT_JAR }
@@ -177,6 +181,11 @@ public class MonsterLogPlugin extends Plugin
 		// The starter list bundled with the plugin is added every time, so a newer one
 		// reaches existing players too. It only adds; removed entries stay removed.
 		knownNames.addAll(monsterListService.loadSnapshot());
+		for (Map.Entry<String, int[]> entry : monsterListService.loadSnapshotFacts().entrySet())
+		{
+			int[] numbers = entry.getValue();
+			starterFacts.put(entry.getKey(), new CardArt.Info(numbers[0], numbers[1], numbers[2], null));
+		}
 
 		postcards.clear();
 		postcards.addAll(Postcard.load(gson));
@@ -415,7 +424,7 @@ public class MonsterLogPlugin extends Plugin
 			if (isFilledImplingJar(item))
 			{
 				action = Action.LOOT_JAR;
-				name = item.substring(0, item.length() - " jar".length());
+				name = implingIn(item);
 			}
 		}
 
@@ -460,6 +469,12 @@ public class MonsterLogPlugin extends Plugin
 		return lower.endsWith(" impling jar");
 	}
 
+	/** "Gourmet impling jar" holds a "Gourmet impling". */
+	private static String implingIn(String jarName)
+	{
+		return jarName.substring(0, jarName.length() - " jar".length());
+	}
+
 	// The new items arriving in the inventory after a Harvest, Catch or Loot click.
 	@Subscribe
 	public void onItemContainerChanged(ItemContainerChanged event)
@@ -477,7 +492,7 @@ public class MonsterLogPlugin extends Plugin
 
 		Map<Integer, Integer> now = inventoryCounts();
 		long value = 0;
-		boolean gotJar = false;
+		int newJars = 0;
 		boolean gotAnything = false;
 
 		for (Map.Entry<Integer, Integer> entry : now.entrySet())
@@ -499,8 +514,14 @@ public class MonsterLogPlugin extends Plugin
 			// A caught impling's jar isn't loot. The empty jar some loots hand back isn't counted either.
 			if (isFilledImplingJar(itemName))
 			{
-				gotJar = true;
-				gotAnything = true;
+				if (pendingAction == Action.CATCH)
+				{
+					// The jar itself says which impling was caught.
+					pendingName = implingIn(itemName);
+					newJars = added;
+					gotAnything = true;
+				}
+
 				continue;
 			}
 
@@ -524,17 +545,29 @@ public class MonsterLogPlugin extends Plugin
 		Action action = pendingAction;
 		String name = pendingName;
 		long gp = value;
+		int jarsCaught = newJars;
 		pendingAction = null;
 
 		// A catch is a kill: into a jar, or with bare hands (when the loot comes out at once).
 		boolean kill = action == Action.CATCH;
-		boolean loot = gp > 0 && !(action == Action.CATCH && gotJar);
+		boolean loot = gp > 0 && jarsCaught == 0;
 
 		SwingUtilities.invokeLater(() ->
 		{
 			if (kill)
 			{
 				recordKill(name);
+			}
+
+			if (jarsCaught > 0)
+			{
+				addJars(name, jarsCaught);
+			}
+
+			// Bought jars don't count: only as many jars as the player caught give loot.
+			if (action == Action.LOOT_JAR && !useJar(name))
+			{
+				return;
 			}
 
 			if (loot)
@@ -597,7 +630,7 @@ public class MonsterLogPlugin extends Plugin
 		}
 	}
 
-	/** Whether the trading cards are hidden. Points are still earned and cards stay saved. */
+	/** Whether the card collection is hidden. Cards and points are still earned and stay saved. */
 	boolean hideCards()
 	{
 		return config.hideCards();
@@ -626,6 +659,7 @@ public class MonsterLogPlugin extends Plugin
 		hidden.clear();
 		rankReached = 0;
 		cardBook.clear();
+		jars.clear();
 
 		loggedIn = storage.hasAccount();
 
@@ -638,15 +672,16 @@ public class MonsterLogPlugin extends Plugin
 			custom.addAll(data.custom);
 			hidden.addAll(data.hidden);
 			rankReached = data.rank;
-			cardBook.load(data.pointed, data.cards, data.cardsTraded, data.graded,
-				data.freeCards, data.starterGiven, data.randomStarterGiven);
+			jars.putAll(data.jars);
+			cardBook.load(data.pointed, data.cards, data.graded, data.freeGrades, data.starterGiven);
 		}
 
 		rebuildMaster();
 
-		if (loggedIn)
+		// Saved straight away, so the starter cards are only ever given once.
+		if (loggedIn && cardBook.giveStarterCards(thisYear(), collectorNumber(CardBook.STARTER_CARDS[0])))
 		{
-			giveStarterCards();
+			persist();
 		}
 
 		if (panel != null)
@@ -768,6 +803,41 @@ public class MonsterLogPlugin extends Plugin
 
 	}
 
+	/** The player caught implings into jars: the loot from that many jars will count. Call on the Swing thread. */
+	private void addJars(String rawName, int count)
+	{
+		if (loggedIn)
+		{
+			jars.merge(canonical(rawName), count, Integer::sum);
+			persist();
+		}
+	}
+
+	/** Uses up one of the jars the player caught. False if none are left, so this one was bought. Call on the Swing thread. */
+	private boolean useJar(String rawName)
+	{
+		String name = canonical(rawName);
+		Integer left = jars.get(name);
+
+		if (left == null)
+		{
+			log.debug("Monster Log: {} jar was not caught by the player, so its loot doesn't count", name);
+			return false;
+		}
+
+		if (left > 1)
+		{
+			jars.put(name, left - 1);
+		}
+		else
+		{
+			jars.remove(name);
+		}
+
+		persist();
+		return true;
+	}
+
 	/** Adds loot value to a monster's total. Call on the Swing thread. */
 	private void recordLoot(String rawName, long gp)
 	{
@@ -819,6 +889,7 @@ public class MonsterLogPlugin extends Plugin
 		killCounts.remove(name);
 		doneAt.remove(name);
 		loot.remove(name);
+		jars.remove(name);
 		hidden.add(name);
 
 		rebuildMaster();
@@ -873,6 +944,7 @@ public class MonsterLogPlugin extends Plugin
 			killCounts.remove(name);
 			doneAt.remove(name);
 			loot.remove(name);
+			jars.remove(name);
 		}
 
 		// Turned from red to green by hand: the normal banner and sound, like a new kill.
@@ -909,6 +981,7 @@ public class MonsterLogPlugin extends Plugin
 
 		LogData imported = normalized(storage.readExport(file));
 		LogData merged = snapshot();
+		merged.savedAt = System.currentTimeMillis();
 		MonsterLogStorage.merge(merged, imported);
 
 		killCounts.clear();
@@ -922,8 +995,9 @@ public class MonsterLogPlugin extends Plugin
 		hidden.clear();
 		hidden.addAll(merged.hidden);
 		rankReached = merged.rank;
-		cardBook.load(merged.pointed, merged.cards, merged.cardsTraded, merged.graded,
-			merged.freeCards, merged.starterGiven, merged.randomStarterGiven);
+		jars.clear();
+		jars.putAll(merged.jars);
+		cardBook.load(merged.pointed, merged.cards, merged.graded, merged.freeGrades, merged.starterGiven);
 
 		rebuildMaster();
 		persist();
@@ -1061,10 +1135,7 @@ public class MonsterLogPlugin extends Plugin
 	{
 		LogData out = new LogData();
 		out.rank = Rank.clamp(in.rank);
-		out.cardsTraded = Math.max(0, in.cardsTraded);
-		out.freeCards = Math.max(0, Math.min(CardBook.MAX_FREE_CARDS, in.freeCards));
 		out.starterGiven = in.starterGiven;
-		out.randomStarterGiven = in.randomStarterGiven;
 
 		if (in.graded != null)
 		{
@@ -1076,6 +1147,34 @@ public class MonsterLogPlugin extends Plugin
 				if (!clean.isEmpty() && g != null && g.year >= 2000 && g.year <= 2200 && g.number >= 1)
 				{
 					out.graded.put(clean, g);
+				}
+			}
+		}
+
+		if (in.freeGrades != null)
+		{
+			out.freeGrades = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
+			for (String name : in.freeGrades)
+			{
+				String clean = NameUtil.normalize(name);
+
+				if (!clean.isEmpty())
+				{
+					out.freeGrades.add(clean);
+				}
+			}
+		}
+
+		if (in.jars != null)
+		{
+			for (Map.Entry<String, Integer> entry : in.jars.entrySet())
+			{
+				String name = NameUtil.normalize(entry.getKey());
+
+				if (!name.isEmpty() && entry.getValue() != null && entry.getValue() > 0)
+				{
+					out.jars.merge(name, entry.getValue(), Integer::sum);
 				}
 			}
 		}
@@ -1182,11 +1281,11 @@ public class MonsterLogPlugin extends Plugin
 		data.rank = rankReached;
 		data.pointed.addAll(cardBook.pointed);
 		data.cards.addAll(cardBook.cards);
-		data.cardsTraded = cardBook.cardsTraded;
 		data.graded.putAll(cardBook.graded);
-		data.freeCards = cardBook.freeCards;
+		data.freeGrades = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		data.freeGrades.addAll(cardBook.freeGrades);
 		data.starterGiven = cardBook.starterGiven;
-		data.randomStarterGiven = cardBook.randomStarterGiven;
+		data.jars.putAll(jars);
 
 		// Only keep dates for monsters that are still green.
 		for (Map.Entry<String, Long> entry : doneAt.entrySet())
@@ -1213,7 +1312,7 @@ public class MonsterLogPlugin extends Plugin
 	private void refreshPanel()
 	{
 		updateRank();
-		awardCardPoints();
+		awardCards();
 		updateTileMarks();
 
 		if (panel != null)
@@ -1249,13 +1348,29 @@ public class MonsterLogPlugin extends Plugin
 
 	// ---- Cards ----
 
-	/** Gives a point to each green logged monster on the official list that hasn't earned one yet. */
-	private void awardCardPoints()
+	/** Gives the card and point of each green logged monster on the official list that hasn't given them yet. */
+	private void awardCards()
 	{
-		if (loggedIn && cardBook.awardPoints(killCounts.keySet(), knownNames::contains) > 0)
+		if (loggedIn && cardBook.award(killCounts.keySet(), knownNames::contains))
 		{
 			persist();
 		}
+	}
+
+	/**
+	 * What marking a monster as done would give right now, as a sentence. Empty if that is nothing new, if the monster
+	 * isn't on the official list (yet), or if the card collection is hidden.
+	 */
+	public String markingGives(String name)
+	{
+		if (!loggedIn || config.hideCards() || !knownNames.contains(name))
+		{
+			return "";
+		}
+
+		boolean card = !cardBook.cards.contains(name);
+		boolean point = !cardBook.pointed.contains(name);
+		return card && point ? "You get its card and 1 point." : card ? "You get its card." : point ? "You get 1 point." : "";
 	}
 
 	/** Card points left to spend. */
@@ -1270,7 +1385,7 @@ public class MonsterLogPlugin extends Plugin
 		return cardBook.pointed.size();
 	}
 
-	/** The grade of a card you own (year drawn and collector number), or null if it is not graded. */
+	/** The grade of a card you own (year graded and collector number), or null if it is not graded. */
 	public CardBook.Graded cardGrade(String name)
 	{
 		return name == null ? null : cardBook.graded.get(name);
@@ -1292,50 +1407,44 @@ public class MonsterLogPlugin extends Plugin
 		return number;
 	}
 
-	/**
-	 * The first time an account is loaded it is given the starter cards: a graded Giant rat, a Goblin and three
-	 * random cards from the whole list (each with the usual 10% chance to come graded).
-	 */
-	private void giveStarterCards()
+	private static int thisYear()
 	{
-		if (cardBook.starterGiven && cardBook.randomStarterGiven)
+		return java.time.LocalDate.now().getYear();
+	}
+
+	/** Whether a card can be graded now: enough points, and a card that isn't graded yet. */
+	public boolean canGradeCard()
+	{
+		return loggedIn && cardBook.canGrade();
+	}
+
+	/** Spends 5 points on grading a card you own. False if that can't be done. */
+	public boolean gradeCard(String name)
+	{
+		if (!loggedIn || !cardBook.grade(name, thisYear(), collectorNumber(name)))
 		{
-			return;
+			return false;
 		}
 
-		java.util.List<String> given = cardBook.giveStarterCards();
-
-		String graded = CardBook.STARTER_CARDS[0];
-
-		if (given.contains(graded))
-		{
-			cardBook.graded.put(graded, new CardBook.Graded(java.time.LocalDate.now().getYear(), collectorNumber(graded)));
-		}
-
-		// Random ones come from every monster on the list, even with "green logged monsters only" on,
-		// since a new player has none logged yet.
-		for (String card : cardBook.giveRandomStarterCards(knownNames, random))
-		{
-			maybeGrade(card);
-		}
-
-		// Saved straight away, so the flag sticks even if nothing else changes this session.
 		persist();
+		refreshCards();
+		return true;
 	}
 
-	/** Gives a freshly drawn card its 10% chance of being graded. */
-	private void maybeGrade(String card)
+	/** Takes a card out of its case and gives the 5 points back. */
+	public void ungradeCard(String name)
 	{
-		if (card != null && cardBook.rollsGraded(random))
+		if (loggedIn && cardBook.ungrade(name))
 		{
-			cardBook.graded.put(card, new CardBook.Graded(java.time.LocalDate.now().getYear(), collectorNumber(card)));
+			persist();
+			refreshCards();
 		}
 	}
 
-	/** How many cards you have traded in, ever. */
-	public int cardsTraded()
+	/** How many of your cards are graded. */
+	public int cardsGraded()
 	{
-		return cardBook.cardsTraded;
+		return cardBook.graded.size();
 	}
 
 	/** How many cards you own. */
@@ -1350,8 +1459,8 @@ public class MonsterLogPlugin extends Plugin
 		return new java.util.ArrayList<>(cardBook.cards);
 	}
 
-	/** How many different cards exist: one for every monster in the game as far as the plugin knows. */
-	public int cardDesigns()
+	/** How many cards can be collected: one for every monster on the official list. It grows as the game does. */
+	public int cardTotal()
 	{
 		return knownNames.size();
 	}
@@ -1430,136 +1539,11 @@ public class MonsterLogPlugin extends Plugin
 		}
 	}
 
-	/**
-	 * The most cards anyone can ever own, which sets how many pages the card book has: one card is
-	 * earned per 5 monsters on the list. It grows as monsters are added to the game.
-	 */
-	public int cardTotal()
-	{
-		// One card per 5 monsters, plus the free starter cards (they don't use points).
-		return knownNames.size() / CardBook.POINTS_PER_CARD + cardBook.freeCards;
-	}
-
 	/** Kills logged for a card's monster (0 if none). */
 	public int cardKills(String name)
 	{
 		Integer kills = killCounts.get(name);
 		return kills == null ? 0 : kills;
-	}
-
-	/** Rolling needs a real list, so a missing or broken one can't hand out cards by mistake. */
-	private boolean listIsUsable()
-	{
-		return knownNames.size() >= Rank.MIN_LIST_FOR_RANKS;
-	}
-
-	/** The monsters a card can be drawn for: everyone on the list, or only the green logged ones if that setting is on. */
-	private java.util.Collection<String> cardPool()
-	{
-		return config.drawGreenOnly() ? greenNames() : knownNames;
-	}
-
-	/** The green logged monsters on the official list, A to Z. */
-	private java.util.List<String> greenNames()
-	{
-		java.util.List<String> green = new java.util.ArrayList<>();
-
-		for (String name : knownNames)
-		{
-			if (killCounts.containsKey(name))
-			{
-				green.add(name);
-			}
-		}
-
-		return green;
-	}
-
-	/** Whether the "green logged monsters only" setting is on. */
-	public boolean drawGreenOnly()
-	{
-		return config.drawGreenOnly();
-	}
-
-	/** True when there is nothing left to draw: every monster in the pool already has a card. */
-	public boolean cardPoolEmpty()
-	{
-		return loggedIn && listIsUsable() && cardBook.pool(cardPool(), null).isEmpty();
-	}
-
-	public boolean canRollCard()
-	{
-		return loggedIn && listIsUsable() && cardBook.canRoll(cardPool());
-	}
-
-	/** Spends 5 points on a random card you don't own. Returns its name, or null if you can't roll. */
-	public String rollCard()
-	{
-		if (!canRollCard())
-		{
-			return null;
-		}
-
-		String card = cardBook.roll(cardPool(), random);
-
-		if (card != null)
-		{
-			receiveCard(card);
-		}
-
-		return card;
-	}
-
-	/** The cards that can be drawn or traded for by name: green logged monsters without a card yet, A to Z. */
-	public java.util.List<String> cardsByName()
-	{
-		return canTradeCards() ? cardBook.pool(greenNames(), null) : new java.util.ArrayList<>();
-	}
-
-	/** Spends 5 points on the card of a green logged monster the player chose. False if that can't be done. */
-	public boolean drawCard(String name)
-	{
-		if (!canTradeCards() || !cardBook.drawNamed(name, greenNames()))
-		{
-			return false;
-		}
-
-		receiveCard(name);
-		return true;
-	}
-
-	/** After any draw or trade: the 10% chance of a graded card, then save, announce and show it. */
-	private void receiveCard(String card)
-	{
-		maybeGrade(card);
-		persist();
-		announceCard(card);
-		refreshCards();
-	}
-
-	/** Whether cards can be traded now: logged in, with a usable list. There is no limit on trades. */
-	public boolean canTradeCards()
-	{
-		return loggedIn && listIsUsable();
-	}
-
-	/** Gives up one card (you pick it) for a random new one, or for a green logged monster's card when want isn't null. */
-	public CardBook.ExchangeResult exchangeCard(String give, String want)
-	{
-		if (!canTradeCards())
-		{
-			return new CardBook.ExchangeResult(CardBook.ExchangeStatus.NOTHING_TO_ROLL, null);
-		}
-
-		CardBook.ExchangeResult result = want == null ? cardBook.exchange(give, cardPool(), random)
-			: cardBook.exchangeNamed(give, want, greenNames());
-
-		if (result.status == CardBook.ExchangeStatus.OK)
-		{
-			receiveCard(result.newCard);
-		}
-
-		return result;
 	}
 
 	/** The card's picture if it's ready; otherwise null while it loads (onReady runs when it arrives). */
@@ -1574,35 +1558,33 @@ public class MonsterLogPlugin extends Plugin
 		return config.downloadCardArt();
 	}
 
-	/** Whether the card draw animation is on. */
-	public boolean rollAnimationEnabled()
+	/** Whether the card grading animation is on. */
+	public boolean gradingAnimationEnabled()
 	{
 		return config.rollAnimation();
 	}
 
-	/** The facts on a card (combat level, hitpoints, max hit, examine), or null while they load. */
+	/**
+	 * The facts on a card (combat level, hitpoints, max hit, examine): the wiki's once downloaded, otherwise the
+	 * starter list's numbers without examine text. Null if neither has any yet.
+	 */
 	public CardArt.Info cardInfo(String name)
 	{
-		return cardArt == null ? null : cardArt.info(name);
+		CardArt.Info info = cardArt == null ? null : cardArt.info(name);
+		return info != null ? info : starterFacts.get(name);
 	}
 
-	private void announceCard(String name)
+	/** One of a card's numbers: 0 combat level, 1 hitpoints, 2 max hit. 0 if it has none, or if it isn't known yet. */
+	public int cardStat(String name, int which)
 	{
-		if (!config.announceCard())
-		{
-			return;
-		}
+		CardArt.Info info = cardInfo(name);
+		return info == null ? 0 : which == 0 ? info.combat : which == 1 ? info.hitpoints : info.maxHit;
+	}
 
-		String message = new ChatMessageBuilder()
-			.append("Monster Log: new card - ")
-			.append(name)
-			.append(cardBook.graded.containsKey(name) ? " (graded GEM MT 10!)" : "")
-			.build();
-
-		clientThread.invokeLater(() -> chatMessageManager.queue(QueuedMessage.builder()
-			.type(ChatMessageType.CONSOLE)
-			.runeLiteFormattedMessage(message)
-			.build()));
+	/** Whether a card's numbers are known yet. */
+	public boolean cardStatsKnown(String name)
+	{
+		return cardInfo(name) != null;
 	}
 
 	private void refreshCards()

@@ -29,21 +29,20 @@ class LogData
 	// monsters that have already earned a card point (once each, ever). Older logs don't have this.
 	Set<String> pointed = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
-	// the trading cards the player owns. Older logs don't have this.
+	// the cards the player owns. Older logs don't have this.
 	Set<String> cards = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
-	// the graded cards (a Gem Mint 10 in a case): name -> year drawn and collector number. Older logs don't have this.
-	java.util.Map<String, CardBook.Graded> graded = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	// the graded cards (a Gem Mint 10 in a case): name -> year graded and collector number. Older logs don't have this.
+	Map<String, CardBook.Graded> graded = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
-	// how many cards the player has traded in, ever. Older logs don't have this.
-	int cardsTraded = 0;
+	// cards that were graded for free. Null in logs from before points paid for grading: all their grades were free.
+	Set<String> freeGrades = null;
 
-	// how many free starter cards were given (they don't cost points), and whether they have been given yet
-	int freeCards = 0;
+	// whether the starter cards have been given yet
 	boolean starterGiven = false;
 
-	// whether the three random starter cards have been given yet
-	boolean randomStarterGiven = false;
+	// impling name -> how many jars with one inside the player has caught and not looted yet. Older logs don't have this.
+	Map<String, Integer> jars = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
 	// monsters the player removed on purpose; wiki refreshes never re-add these
 	Set<String> hidden = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);

@@ -18,8 +18,7 @@ import javax.swing.Timer;
 /**
  * Your cards laid out like a card book: three cards across and three down on each page, two pages
  * side by side (one page on a small window). Slots without a card show the card back. The pages turn
- * with a quick flip. There are enough pages for every monster in the game, so the book grows as the
- * game does.
+ * with a quick flip. The book only has the pages its cards need, so it grows with the collection.
  */
 final class CardBookPanel extends JPanel
 {
@@ -49,7 +48,7 @@ final class CardBookPanel extends JPanel
 	private final Listener listener;
 
 	private List<String> cards = Collections.emptyList();
-	private int totalSlots = PER_PAGE;
+	private int totalSlots = 2 * PER_PAGE;
 	private String selected;
 	private int firstSlot = 0;
 	private boolean lastTwoPages = true;
@@ -156,12 +155,12 @@ final class CardBookPanel extends JPanel
 
 	// ---- What the book shows ----
 
-	/** Sets the cards to show (already sorted) and how many monsters exist, which sets the page count. */
-	void setCards(List<String> sortedCards, int monstersInGame)
+	/** Sets the cards to show (already sorted). Pages are added two at a time, so both sides of the open book are always there. */
+	void setCards(List<String> sortedCards)
 	{
 		cards = sortedCards;
-		int needed = Math.max(Math.max(monstersInGame, sortedCards.size()), 1);
-		totalSlots = (needed + PER_PAGE - 1) / PER_PAGE * PER_PAGE;
+		int spread = 2 * PER_PAGE;
+		totalSlots = (Math.max(1, cards.size()) + spread - 1) / spread * spread;
 		firstSlot = aligned(firstSlot);
 		stopAnimation();
 		repaint();
@@ -834,7 +833,7 @@ final class CardBookPanel extends JPanel
 	}
 
 	/**
-	 * While a card is picked for a trade: it gets a bright glowing outline and a "TO TRADE" tag,
+	 * While a card is picked for grading: it gets a bright glowing outline and a "TO GRADE" tag,
 	 * and every other card is dimmed, so the picked one stands out.
 	 */
 	private void paintSelectionMarks(Graphics2D t, Layout l, String name)
@@ -871,7 +870,7 @@ final class CardBookPanel extends JPanel
 		t.setStroke(old);
 
 		// A tag across the bottom of the card.
-		String text = "TO TRADE";
+		String text = "TO GRADE";
 		java.awt.Font font = t.getFont().deriveFont(java.awt.Font.BOLD, (float) Math.max(10, 15 * s));
 		t.setFont(font);
 		java.awt.FontMetrics fm = t.getFontMetrics();

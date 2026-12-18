@@ -1,6 +1,6 @@
 # Monster Log
 
-A collection-log-style checklist of every killable monster in Old School
+A collection-log-style checklist of every killable monster and NPC in Old School
 RuneScape. Every name on the list starts out red. When you kill a monster/NPC, the name turns green and
 tracks how many of each you've killed. Things you can't kill (shopkeepers, some quest NPCs, etc.)
 aren't on the list. It's called **Monster Log** when you search for it in RuneLite, and **Death's Monster Log** in game.
@@ -14,12 +14,13 @@ aren't on the list. It's called **Monster Log** when you search for it in RuneLi
 with a kill count after.
 * Pops up a banner, like the collection log, and plays a sound the first time you kill a new monster. It can also post a chat message.
 * Adds up the Grand Exchange value of the loot each monster drops for you, with a total for
-your whole log, including loot from Harvesting sea monsters and from looting impling jars. Values
+your whole log, including loot from Harvesting sea monsters and from looting impling jars you caught. Values
 are priced when the loot drops (with the High Alchemy value if there is no Grand Exchange price) and start counting from the update that added them. Click
 **click to switch** above the side panel list to show loot values instead of kill counts.
-* Catching an impling (in a jar or with bare hands) counts as a kill of that impling.
+* Catching an impling (in a jar or with bare hands) counts as a kill of that impling. The loot from a jar only counts if you
+caught the impling yourself (see What counts as a kill).
 * Draws a thin colored circle on the ground under monsters/NPCs you haven't green logged yet, so you can spot new ones in game. Green logged monsters show nothing.
-* Earns trading cards of any killable monster/NPC in the game as you log new ones (see Trading cards).
+* Gives you the card of every new monster/NPC you log, and points to have your cards graded (see Card collection).
 * Brings you postcards from Death with lore, updates and news about the Monster Log.
 * Keeps a separate log for each of your OSRS accounts.
 
@@ -32,8 +33,8 @@ are priced when the loot drops (with the High Alchemy value if there is no Grand
 
 * **Overview:** click the book logo or the title at the top of the panel to open
 a window with your progress, how many monsters are done and to do, your
-total kills, the card points and trading cards you have earned, how many
-cards you have traded, your total loot value, and your top 10 monsters, sorted
+total kills, the points and cards you have earned, how many of your
+cards are graded, your total loot value, and your top 10 monsters, sorted
 by Most kills or Most loot.
 
 ![The Overview window](docs/overview.png)
@@ -41,8 +42,8 @@ by Most kills or Most loot.
 * **Search and filter:** type in the search box, pick All, Done or To do, and
 choose a sort: A to Z (in letter groups), Most, Least or Recent.
 * **Right-click an entry:** Mark as done (or Reset kills), Open wiki page, View
-trading card (a preview of that monster's card, even if you don't own it),
-Edit kill count..., Edit loot value... (for green monsters, and any monster that already has loot; you can type amounts like 500k or 1.2m), or Remove from list. Reset kills also clears that monster's loot total.
+card (a preview of that monster's card, even if you don't own it),
+Edit kill count..., Edit loot value... (for green monsters, and any monster that already has loot; you can type amounts like 500k or 1.2m), or Remove from list. Mark as done always asks first, since the card and point it gives are yours for good. Reset kills also clears that monster's loot total.
 * **Death's Monster Log:** the big button at the top opens a bigger window with
 your monsters written in a purple book called Death's Monster Log. The book starts shut, with a note from
 Death taped to the cover, and opens by itself after 12 seconds (or click the
@@ -60,8 +61,7 @@ pages show a faded picture of Death, and the pages carry the odd old bloodstain.
 
 ![Death's Monster Log, open on the B pages, with a loot value](docs/log-book-open.png)
 
-* **Postcards from Death:** the button under it opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, the button says how many, like "Postcards from
-Death (1)", and the unread ones are marked New. Pick a postcard on the left to
+* **Postcards from Death:** the **Postcards** button under it opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, the button says how many, like "Postcards (1)", and the unread ones are marked New. Pick a postcard on the left to
 read it, and click the card or press **Turn over** to see the picture on the
 front. New postcards come with plugin updates, so nothing is downloaded. Each
 postcard is dated the day you got it: the day you installed the plugin, or the
@@ -69,8 +69,8 @@ day an update brought it.
 
 ![Postcards from Death](docs/postcards.png)
 
-* **Trading cards:** the button under that opens Death's Card Collection (see
-Trading cards).
+* **Card collection:** the button next to Postcards opens Death's Card Collection (see
+Card collection).
 * **Expand all / Collapse all** (in the panel): one button that opens or closes
 every letter group. It says Collapse all when every group is open, and Expand
 all otherwise.
@@ -80,12 +80,17 @@ all otherwise.
 the list), Export log and Import log.
 
 The panel's hints under the buttons also remind you: every new monster/NPC logged
-earns 1 point, and 5 points can be turned in for a trading card.
+gives you its card and 1 point, and 5 points pay to grade a card.
 
 ## What counts as a kill
 
 A kill only counts if you hit the NPC at least once before it dies, so other players' kills nearby don't
 turn entries green.
+
+Catching an impling counts as a kill. Looting an impling jar only adds its loot if you caught the impling yourself. Jars you
+caught and jars you bought are exactly the same item, so the plugin keeps count: every impling it sees you catch in a jar
+lets the loot of one jar of that kind count. Any more than that were bought. Jars you already had before this was
+added don't count either (you can add their loot yourself with Edit loot value...).
 
 ## The list only changes when you change it
 
@@ -94,40 +99,39 @@ your copy keeps it until you remove it.
 * Entries you removed stay removed until you manually add them back to the list or kill them in game.
 * Anything you kill that isn't on the list is added automatically.
 
-## Trading cards
+## Card collection
 
-Every new monster you log earns **1 point**, once ever. Monsters you had already
-killed when you installed the plugin, and ones you mark as done, count too.
-Resetting or removing a monster never earns its point a second time.
-A name you add yourself earns its point only once that name appears on the
+Every new monster/NPC you log gives you **its card and 1 point**, once ever. Monsters that are already green in your log,
+and ones you mark as done, count too.
+Resetting or removing a monster never takes its card or point away, and logging it again never gives them a second time.
+A name you add yourself gives its card and point only once that name appears on the
 official list.
 
-* **Starter cards:** every player starts with five free cards: a graded Gem Mint 10
-Giant rat, a Goblin and three random cards from every monster/NPC in the game
-(each random one has the usual 10% chance to come graded). They don't cost any
-points, and they add five to the total cards you can collect. If you already own
-the Giant rat or Goblin, you aren't given it again.
-* **5 points = 1 draw of a random card** of a monster/NPC you don't own yet, picked from every
-monster/NPC in the game. Press **Draw a random card** in the Trading cards window.
-* **Draw by name:** to choose the card yourself, press **Draw by name**, type part of a monster's name and pick
-it from the list. It costs the same 5 points, but only works for monsters you have green logged and don't own the card of yet.
-* Turn on **Draw green logged monsters only** in the settings to draw only
-cards of green logged monsters. The Trading cards window says
-"Drawing from: green logged monsters only" while it is on. You can switch it on
-or off any time, and cards you already own stay yours.
-* **Trade for a random card** as often as you like: choose a card to trade in, get 5 points back and draw a
-new card (from the same pool, so it follows the green-only setting if enabled). You can't get the same card back in that trade, and you never get duplicates already in your collection. A card you trade in goes back in the pool, so you can draw or trade for it again later.
-* **Trade by name:** choose a card to trade in, press **Choose new card**, then type the name of the green logged monster whose card you want.
-* Open **Trading cards** in the panel to see **Death's Card Collection**, a card binder
+* **Starter cards:** every new player starts with five free cards: a graded Gem Mint 10
+Giant rat, a Goblin, a Man, a Woman and a Chicken. Logging one of them later
+still earns its point, but you don't get a second card.
+* **Grading:** 5 points pay to have any of your cards **graded**. Press **Grade a card**, click the card, then press **Grade it**.
+It comes back as a Gem Mint 10 in a clear protective case, with a grading label across
+the top (the year you graded it, a collector number, the card's name and color,
+a barcode, a certificate number and four subgrades, all 10). The card inside
+keeps its own color.
+* **Ungrading:** changed your mind? Click a graded card and press **Ungrade (receive 5 points back)**. The card comes out of its
+case and stays yours, you get all 5 points back, and you can grade it again later.
+
+![A graded Gem Mint 10 card](docs/graded-card.png)
+
+* Open **Card collection** in the panel to see **Death's Card Collection**, a card binder
 in the same style as the Monster Log book. It starts shut (stamped "Property of
 Death", with a note asking for it back) and opens by itself after 12 seconds,
 or click the cover, or press **Open log**. Inside are nine cards on each parchment page, three across and three down, with two pages side by side (one page if the window is narrow).
 Empty slots show the back of a card: Death holding the Monster Log. Turn pages
 with **First page**, **Back**, **Next** and **Last page**, the arrow keys or the
-mouse wheel, or type a page number and press Go. The binder has room for every
-card you can earn, and it grows as monsters/NPCs are added to the game. Click a card
+mouse wheel, or type a page number and press Go. The binder has as many pages as your cards need and gets
+two more whenever they are full. There is a card for every monster/NPC on the list, and more are added as the game grows. Click a card
 to enlarge it, and use **Sort by** to order the cards by name, combat level,
-kills, hitpoints or max hit.
+kills, hitpoints or max hit, or to see your graded cards first.
+* The top of the window shows your points, how many of all the cards you have collected, how many are graded, and how many you have of
+each tier.
 
 ![Death's Card Collection, closed](docs/card-binder-closed.png)
 
@@ -137,21 +141,15 @@ kills, hitpoints or max hit.
 max hit (the highest if it has several forms), its examine text, and your
 kill count. A monster with no combat level shows "Combat level N/A".
 
-![A Goblin trading card](docs/trading-card.png)
+![A Goblin card](docs/trading-card.png)
 
 * Card frames are colored by combat level, with gold stars out of five: bronze (0-49) has one star, amethyst (50-99) two, ruby
 (100-199) three and gold (200-350) four. Empty star outlines show the missing ones. Gold cards have a
 gold foil shine. Cards above combat level 350 are rainbow holo cards with all five stars.
 * The plugin's side panel, windows, menus and pop-ups use a stone-and-parchment look inspired by the game's own interface,
 drawn in code with no game artwork.
-* **Graded cards:** every card you draw or trade for has a 10% chance to come
-**graded**: a Gem Mint 10 in a clear protective case, with a grading label across
-the top (the year you drew it, a collector number, the card's name and color,
-a barcode, a certificate number and four subgrades, all 10). The card inside
-keeps its own color. A graded card stays graded until you trade it in.
-
-![A graded Gem Mint 10 card](docs/graded-card.png)
-
+* **Coming from an older version?** You keep all your cards, graded ones too, you get the card of every monster you had green logged, and the
+points you spent on draws come back for you to spend on grading. Cards are no longer drawn or traded in.
 * Cards live only on your computer. There is no trading with other players at this time.
 
 ## Settings
@@ -180,16 +178,16 @@ White or Black) and the
 A few friendly NPCs that only share a monster's name (Duke the dog in Varrock and the Lost City adventurers in
 Lumbridge Swamp) don't get a circle.
 
-**Trading cards**
+**Card collection**
 
-* **Hide trading card button/book** (off by default): hides the Trading cards button,
-the card book and other card info. You still earn points, and your cards stay saved.
+* **Hide card collection** (off by default): hides the Card collection button,
+the card book and other card info. You still earn cards and points, and they stay saved.
 * **Download card pictures** (on by default, and you can turn it off).
-* **Card chat message**, **Card draw animation** and **Draw green logged monsters only**.
+* **Card grading animation** (on by default): a short animation when you grade a card.
 
 **Postcards from Death**
 
-* **Hide Postcards from Death** (off by default): hides the Postcards from Death button.
+* **Hide Postcards from Death** (off by default): hides the Postcards button.
 New postcards are still saved for you.
 
 ![Monster Log settings in RuneLite](docs/settings.png)
@@ -209,11 +207,12 @@ plugin fetches a card's picture, combat level, hitpoints, max hit and examine te
 saves them on your computer, so each is downloaded once and only checked
 again after about 60 days, in case the wiki has changed (the saved copy shows
 in the meantime). Turn it off and
-cards use a plain placeholder picture and show no stats.
+cards use a plain placeholder picture, with the combat level, hitpoints and max hit from the list that comes
+with the plugin (no examine text).
 
 ## Your data
 
-* Each OSRS account has its own log (kills, loot totals, monsters you removed,
+* Each OSRS account has its own log (kills, loot totals, cards and points, monsters you removed,
 monsters you added). It is stored in RuneLite's per-account settings.
 * A few seconds after a change, a safety copy is saved in the plugin's own
 data folder inside your RuneLite folder. If your settings are ever empty,

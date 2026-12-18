@@ -153,7 +153,7 @@ class MonsterLogPanel extends PluginPanel
 	private final JButton notesButton = new JButton("Postcards from Death");
 	private final JButton settingsButton = new JButton("Settings");
 	private final JButton moreButton = new JButton("More...");
-	private final JButton cardsButton = new JButton("Trading cards");
+	private final JButton cardsButton = new JButton("Card collection");
 	private final JButton logButton = new JButton("Death's Monster Log");
 
 	// Under the More... button.
@@ -168,6 +168,8 @@ class MonsterLogPanel extends PluginPanel
 	private final JPanel hintBox = new JPanel(new GridLayout(0, 1, 0, 2));
 
 	private final BorderLayout bigButtonsLayout = new BorderLayout(0, 6);
+	// Postcards and Card collection, side by side under the Death's Monster Log button.
+	private final JPanel pairRow = new JPanel(new GridLayout(1, 0, 6, 0));
 
 	private CardsWindow cardsWindow;
 	private MonsterLogWindow logWindow;
@@ -184,7 +186,7 @@ class MonsterLogPanel extends PluginPanel
 	private final JPopupMenu rowMenu = new JPopupMenu();
 	private final JMenuItem toggleKilledItem = new JMenuItem();
 	private final JMenuItem wikiItem = new JMenuItem("Open wiki page");
-	private final JMenuItem cardItem = new JMenuItem("View trading card");
+	private final JMenuItem cardItem = new JMenuItem("View card");
 	private final JMenuItem lootItem = new JMenuItem("Edit loot value...");
 	private String menuTarget;
 
@@ -307,7 +309,7 @@ class MonsterLogPanel extends PluginPanel
 			moreMenu.show(moreButton, 0, moreButton.getHeight());
 		});
 
-		cardsButton.setToolTipText("Your trading cards: 1 point per new monster, " + CardBook.POINTS_PER_CARD + " points for a card");
+		cardsButton.setToolTipText("Your cards: every new monster/NPC you log gives you its card and 1 point");
 		cardsButton.addActionListener(e -> showCards());
 		logButton.setToolTipText("Open the big Monster Log window");
 		logButton.addActionListener(e -> showLogWindow());
@@ -322,11 +324,8 @@ class MonsterLogPanel extends PluginPanel
 			compact(button);
 		}
 
-		// Trading cards is the big button on top; the smaller buttons sit below it.
-		cardsButton.setMargin(new Insets(10, 1, 10, 1));
+		// Postcards and Card collection sit side by side, in bold.
 		cardsButton.setFont(cardsButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
-
-		// Postcards from Death keeps its size but is bold, like Trading cards.
 		notesButton.setFont(notesButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
 		notesButton.setToolTipText("Postcards from Death");
 		notesButton.addActionListener(e -> showNotes());
@@ -334,6 +333,7 @@ class MonsterLogPanel extends PluginPanel
 		// The Death's Monster Log button is taller, with its name on one line in the biggest size that fits (22, or 16 if too wide).
 		logButton.setText("Death's Monster Log");
 		logButton.setMargin(new Insets(16, 1, 16, 1));
+		logButton.setPreferredSize(new Dimension(0, 44));
 		logButton.setFont(logButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
 		logButton.addComponentListener(new java.awt.event.ComponentAdapter()
 		{
@@ -374,12 +374,15 @@ class MonsterLogPanel extends PluginPanel
 
 		JPanel bigAndSmall = new JPanel(new BorderLayout(0, 6));
 		bigAndSmall.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		// The full-width buttons on top: Death's Monster Log, then Postcards from Death, then Trading cards.
+		// The buttons on top: Death's Monster Log, then Postcards and Card collection side by side.
 		JPanel bigButtons = new JPanel(bigButtonsLayout);
 		bigButtons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		bigButtons.add(logButton, BorderLayout.NORTH);
-		bigButtons.add(notesButton, BorderLayout.CENTER);
-		bigButtons.add(cardsButton, BorderLayout.SOUTH);
+		pairRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
+		// Both go in now so they get the game look; applyHidden() takes out a hidden one.
+		pairRow.add(notesButton);
+		pairRow.add(cardsButton);
+		bigButtons.add(pairRow, BorderLayout.CENTER);
 		bigAndSmall.add(bigButtons, BorderLayout.NORTH);
 		bigAndSmall.add(smallButtons, BorderLayout.CENTER);
 
@@ -498,7 +501,16 @@ class MonsterLogPanel extends PluginPanel
 		titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		titleRow.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
 		titleRow.add(logoLabel, BorderLayout.NORTH);
-		titleRow.add(titleLabel, BorderLayout.CENTER);
+		// What the plugin is, under its name.
+		JLabel tagline = new JLabel("<html><center>A collection log for every killable<br>monster and NPC in OSRS</center></html>",
+			SwingConstants.CENTER);
+		tagline.setForeground(OsrsStyle.TEXT);
+		tagline.setFont(tagline.getFont().deriveFont(Font.PLAIN, 16f));
+		JPanel titleAndTagline = new JPanel(new BorderLayout(0, 2));
+		titleAndTagline.setOpaque(false);
+		titleAndTagline.add(titleLabel, BorderLayout.NORTH);
+		titleAndTagline.add(tagline, BorderLayout.CENTER);
+		titleRow.add(titleAndTagline, BorderLayout.CENTER);
 
 		// A thin gold line between the name and the progress.
 		JPanel goldLine = new JPanel()
@@ -534,7 +546,7 @@ class MonsterLogPanel extends PluginPanel
 
 			if (!killed)
 			{
-				plugin.setKillCount(menuTarget, 1);
+				promptMarkDone();
 				return;
 			}
 
@@ -666,7 +678,7 @@ class MonsterLogPanel extends PluginPanel
 		applyHidden();
 	}
 
-	/** Shows or hides the trading cards and the postcards, to match the two Hide settings. */
+	/** Shows or hides the card collection and the postcards, to match the two Hide settings. */
 	void applyHidden()
 	{
 		boolean hideCards = plugin.hideCards();
@@ -675,8 +687,19 @@ class MonsterLogPanel extends PluginPanel
 		cardsButton.setVisible(!hideCards);
 		cardItem.setVisible(!hideCards);
 		notesButton.setVisible(!hidePostcards);
-		// Keeps the space between the buttons even. The layout still counts a gap for a hidden button in the middle or at the end.
-		bigButtonsLayout.setVgap(!hidePostcards ? 6 : hideCards ? 0 : 3);
+		// Only the shown buttons go in the row, so one left alone takes the full width.
+		pairRow.removeAll();
+		if (!hidePostcards)
+		{
+			pairRow.add(notesButton);
+		}
+		if (!hideCards)
+		{
+			pairRow.add(cardsButton);
+		}
+		pairRow.setVisible(!hidePostcards || !hideCards);
+		bigButtonsLayout.setVgap(pairRow.isVisible() ? 6 : 0);
+		pairRow.revalidate();
 		fillHints();
 
 		if (hideCards && cardsWindow != null)
@@ -718,7 +741,7 @@ class MonsterLogPanel extends PluginPanel
 		else
 		{
 			addHint("look it up on the wiki, view its", true, 0);
-			addHint("trading card or edit it", true, 0);
+			addHint("card or edit it", true, 0);
 		}
 
 		addHint("- Click a letter to open or close it", false, 0);
@@ -746,8 +769,8 @@ class MonsterLogPanel extends PluginPanel
 		List<String[]> lines = new ArrayList<>();
 
 		// Always shown, so a player who hid them can see where to turn them back on.
-		lines.add(new String[]{"- Postcards from Death and", "0"});
-		lines.add(new String[]{"trading cards can be hidden", "1"});
+		lines.add(new String[]{"- Postcards from Death and the", "0"});
+		lines.add(new String[]{"card collection can be hidden", "1"});
 		lines.add(new String[]{"in Settings", "1"});
 		lines.add(new String[]{"- Turn the ground circles under", "0"});
 		lines.add(new String[]{"unlogged monsters/NPCs on or", "1"});
@@ -756,8 +779,8 @@ class MonsterLogPanel extends PluginPanel
 		if (!plugin.hideCards())
 		{
 			lines.add(new String[]{"- Every new monster/NPC logged", "0"});
-			lines.add(new String[]{"earns 1 point. " + CardBook.POINTS_PER_CARD + " points can be", "1"});
-			lines.add(new String[]{"turned in for a trading card", "1"});
+			lines.add(new String[]{"gives you its card and 1 point.", "1"});
+			lines.add(new String[]{"Pay " + CardBook.POINTS_PER_GRADE + " points to grade a card", "1"});
 		}
 
 		if (!plugin.hidePostcards())
@@ -910,7 +933,7 @@ class MonsterLogPanel extends PluginPanel
 	{
 		if (overview != null)
 		{
-			overview.update(progressDone, progressTotal, killCounts, loot, plugin.cardPointsEarned(), plugin.cardCount(), plugin.cardsTraded());
+			overview.update(progressDone, progressTotal, killCounts, loot, plugin.cardPointsEarned(), plugin.cardCount(), plugin.cardsGraded());
 		}
 	}
 
@@ -993,10 +1016,10 @@ class MonsterLogPanel extends PluginPanel
 		logWindow.toFront();
 	}
 
-	/** The button says how many postcards are waiting: "Postcards from Death (1)". */
+	/** The button says how many postcards are waiting: "Postcards (1)". */
 	void setNotesUnread(int unread)
 	{
-		notesButton.setText(unread > 0 ? "Postcards from Death (" + unread + ")" : "Postcards from Death");
+		notesButton.setText(unread > 0 ? "Postcards (" + unread + ")" : "Postcards");
 	}
 
 	private void showNotes()
@@ -1150,6 +1173,19 @@ class MonsterLogPanel extends PluginPanel
 		if (input != null && !input.trim().isEmpty())
 		{
 			plugin.addMonster(input.trim());
+		}
+	}
+
+	/** Always asks first, since the card and the point this gives can't be handed back. */
+	private void promptMarkDone()
+	{
+		String name = menuTarget;
+		String question = ("Mark " + name + " as done? " + plugin.markingGives(name)).trim();
+
+		// It may have been killed while the question was open: then its kills stay as they are.
+		if (OsrsStyle.confirm(this, "Mark as done", question, "Mark as done", "Cancel") && !killCounts.containsKey(name))
+		{
+			plugin.setKillCount(name, 1);
 		}
 	}
 
@@ -1594,7 +1630,7 @@ class MonsterLogPanel extends PluginPanel
 		rowMenu.show(invoker, x, y);
 	}
 
-	/** Shows what this monster's trading card looks like, whether or not you own it yet. */
+	/** Shows what this monster's card looks like, whether or not you own it yet. */
 	private void viewCard()
 	{
 		if (menuTarget == null)
@@ -1646,7 +1682,7 @@ class MonsterLogPanel extends PluginPanel
 		tile.setGreyedOut(!owned);
 		center.add(tile);
 		box.add(center, BorderLayout.CENTER);
-		OsrsStyle.info(this, "Trading card", box);
+		OsrsStyle.info(this, "Card", box);
 	}
 
 	/** Opens the monster's wiki page in the player's browser (a wiki search for names added by hand). */
