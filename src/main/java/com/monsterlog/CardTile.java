@@ -51,7 +51,7 @@ final class CardTile extends JPanel
 	}
 
 	/** Turns a picture to grey, keeping its see-through corners. */
-	private static void toGrey(BufferedImage image)
+	static void toGrey(BufferedImage image)
 	{
 		for (int y = 0; y < image.getHeight(); y++)
 		{

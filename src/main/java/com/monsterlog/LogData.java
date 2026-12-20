@@ -23,9 +23,6 @@ class LogData
 	// monster name -> when it first turned green (milliseconds since 1970). Older logs don't have this.
 	Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
-	// highest hidden progress level reached. It is never lost. Older logs don't have this.
-	int rank = 0;
-
 	// monsters that have already earned a card point (once each, ever). Older logs don't have this.
 	Set<String> pointed = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -43,6 +40,12 @@ class LogData
 
 	// impling name -> how many jars with one inside the player has caught and not looted yet. Older logs don't have this.
 	Map<String, Integer> jars = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+	// monster name -> how many times it has killed the player. Older logs don't have this.
+	Map<String, Integer> deaths = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+	// deaths that couldn't be put on a monster (shown as Unknown). Older logs don't have this.
+	int unknownDeaths = 0;
 
 	// monsters the player removed on purpose; wiki refreshes never re-add these
 	Set<String> hidden = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);

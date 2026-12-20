@@ -32,7 +32,8 @@ import net.runelite.client.util.Filepath;
  * Card pictures. A picture comes from a saved copy on the player's computer if there is one. Otherwise, if the
  * player allows it, it is downloaded once from the OSRS Wiki, shrunk to card size, and saved for next time.
  * If there is no picture (or no connection), the card just shows a plain placeholder. Each name is tried at most
- * once per session, so the wiki is never hammered.
+ * once per session, and at most two cards are looked up on the wiki at a time, the newest first, so the wiki is never
+ * hammered. Only the most recently shown pictures are kept in memory; the rest load again from their saved copies.
  */
 @Slf4j
 final class CardArt
@@ -83,10 +84,50 @@ final class CardArt
 	private final BooleanSupplier downloadsAllowed;
 	private final Filepath directory;
 
-	// Pictures ready to draw, by lower-case name. Read on the Swing thread, written from other threads.
-	private final Map<String, BufferedImage> ready = new ConcurrentHashMap<>();
-	private final Map<String, Info> infos = new ConcurrentHashMap<>();
+	// Pictures kept in memory. Flipping through every card would otherwise keep all of them (about 100 MB).
+	private static final int MAX_IN_MEMORY = 200;
+	// Cards looked up on the wiki at once, and how many more may wait their turn.
+	private static final int MAX_RUNNING = 2;
+	private static final int MAX_QUEUED = 36;
+
 	private final Set<String> tried = ConcurrentHashMap.newKeySet();
+	// Pictures ready to draw, by lower-case name, the most recently shown last. Read on the Swing thread, written from
+	// other threads. When it is full the oldest is dropped, and it loads again from its saved copy if it is shown again.
+	private final Map<String, BufferedImage> ready = java.util.Collections.synchronizedMap(
+		new java.util.LinkedHashMap<String, BufferedImage>(256, 0.75f, true)
+		{
+			@Override
+			protected boolean removeEldestEntry(Map.Entry<String, BufferedImage> eldest)
+			{
+				if (size() <= MAX_IN_MEMORY)
+				{
+					return false;
+				}
+
+				tried.remove(eldest.getKey());
+				return true;
+			}
+		});
+	private final Map<String, Info> infos = new ConcurrentHashMap<>();
+
+	// Cards waiting to be looked up on the wiki, newest first, and the ones being looked up now. Guarded by queued.
+	private final java.util.Deque<Job> queued = new java.util.ArrayDeque<>();
+	private final Set<String> running = new java.util.HashSet<>();
+
+	private static final class Job
+	{
+		final String name;
+		final String key;
+		final Runnable onReady;
+
+		Job(String name, String key, Runnable onReady)
+		{
+			this.name = name;
+			this.key = key;
+			this.onReady = onReady;
+		}
+	}
+
 	// Saved cards that are old enough to check again. The saved copy is shown meanwhile.
 	private final Set<String> stale = ConcurrentHashMap.newKeySet();
 	// Everyone waiting for a picture that is still loading, so each of them is told when it arrives.
@@ -159,7 +200,7 @@ final class CardArt
 			// Old enough: look the card up again. If that fails, the saved copy simply stays.
 			if (stale.remove(key) && downloadsAllowed.getAsBoolean())
 			{
-				download(name, key, null);
+				queueDownload(name, key, null);
 			}
 
 			return;
@@ -172,7 +213,78 @@ final class CardArt
 			return;
 		}
 
-		download(name, key, onReady);
+		queueDownload(name, key, onReady);
+	}
+
+	/**
+	 * Puts a card in line to be looked up on the wiki. The newest goes first, so the cards on screen load before the
+	 * ones flipped past. When too many are waiting the oldest are dropped; they are tried again if shown again.
+	 */
+	private void queueDownload(String name, String key, Runnable onReady)
+	{
+		synchronized (queued)
+		{
+			queued.addFirst(new Job(name, key, onReady));
+
+			while (queued.size() > MAX_QUEUED)
+			{
+				tried.remove(queued.removeLast().key);
+			}
+		}
+
+		startNext();
+	}
+
+	/** Starts waiting lookups while fewer than MAX_RUNNING are going. */
+	private void startNext()
+	{
+		while (true)
+		{
+			Job job;
+
+			synchronized (queued)
+			{
+				if (running.size() >= MAX_RUNNING || queued.isEmpty())
+				{
+					return;
+				}
+
+				job = queued.removeFirst();
+				running.add(job.key);
+			}
+
+			if (!downloadsAllowed.getAsBoolean())
+			{
+				// Turned off while it waited. Let a later request try again if the player turns downloads on.
+				tried.remove(job.key);
+				done(job.key);
+				continue;
+			}
+
+			try
+			{
+				download(job.name, job.key, job.onReady);
+			}
+			catch (RuntimeException e)
+			{
+				log.debug("Monster Log: could not start the card picture lookup for {}", job.name, e);
+				done(job.key);
+			}
+		}
+	}
+
+	/** A card's lookup has finished, one way or another: its place goes to the next card waiting. */
+	private void done(String key)
+	{
+		synchronized (queued)
+		{
+			if (!running.remove(key))
+			{
+				return;
+			}
+		}
+
+		startNext();
 	}
 
 	private void finish(String key, BufferedImage image, Runnable onReady)
@@ -235,56 +347,76 @@ final class CardArt
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("Monster Log: card picture lookup failed for {}", name, e);
-				guesses.run();
+				guarded(key, guesses);
 			}
 
 			@Override
 			public void onResponse(Call call, Response response)
 			{
-				HttpUrl picture = null;
-				boolean haveInfo = false;
-
-				try (response)
-				{
-					ResponseBody body = response.body();
-
-					if (response.isSuccessful() && body != null)
-					{
-						JsonObject root = gson.fromJson(body.string(), JsonObject.class);
-						JsonObject monsters = onlyMonsterPages(root);
-						boolean anyMonster = monsters != null && monsters.getAsJsonObject("query").getAsJsonArray("pages").size() > 0;
-						picture = pickPicture(anyMonster ? monsters : root, name);
-						Info info = pickInfo(root);
-
-						if (info != null)
-						{
-							haveInfo = true;
-							infos.put(key, info);
-							notifyWaiting(key, false);
-						}
-					}
-				}
-				catch (IOException | RuntimeException e)
-				{
-					log.debug("Monster Log: could not read the picture lookup for {}", name, e);
-				}
-
-				if (!haveInfo)
-				{
-					// No monster page by that exact name (for example "Servant" is a list of several
-					// pages), so search for pages that start with the name and use the first monster one.
-					searchByPrefix(name, key, onReady, picture, guesses);
-				}
-				else if (picture == null)
-				{
-					guesses.run();
-				}
-				else
-				{
-					fetch(picture, name, key, onReady, guesses);
-				}
+				guarded(key, () -> lookedUp(name, key, onReady, response, guesses));
 			}
 		});
+	}
+
+	/** Runs the next step of a card's lookup. If it fails unexpectedly, the card's place goes to the next one. */
+	private void guarded(String key, Runnable step)
+	{
+		try
+		{
+			step.run();
+		}
+		catch (RuntimeException e)
+		{
+			log.debug("Monster Log: card picture lookup stopped", e);
+			done(key);
+		}
+	}
+
+	/** The wiki's answer to the first lookup: the card's facts, and where its picture is if there is one. */
+	private void lookedUp(String name, String key, Runnable onReady, Response response, Runnable guesses)
+	{
+		HttpUrl picture = null;
+		boolean haveInfo = false;
+
+		try (response)
+		{
+			ResponseBody body = response.body();
+
+			if (response.isSuccessful() && body != null)
+			{
+				JsonObject root = gson.fromJson(body.string(), JsonObject.class);
+				JsonObject monsters = onlyMonsterPages(root);
+				boolean anyMonster = monsters != null && monsters.getAsJsonObject("query").getAsJsonArray("pages").size() > 0;
+				picture = pickPicture(anyMonster ? monsters : root, name);
+				Info info = pickInfo(root);
+
+				if (info != null)
+				{
+					haveInfo = true;
+					infos.put(key, info);
+					notifyWaiting(key, false);
+				}
+			}
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.debug("Monster Log: could not read the picture lookup for {}", name, e);
+		}
+
+		if (!haveInfo)
+		{
+			// No monster page by that exact name (for example "Servant" is a list of several
+			// pages), so search for pages that start with the name and use the first monster one.
+			searchByPrefix(name, key, onReady, picture, guesses);
+		}
+		else if (picture == null)
+		{
+			guesses.run();
+		}
+		else
+		{
+			fetch(picture, name, key, onReady, guesses);
+		}
 	}
 
 	private static final java.util.regex.Pattern FIELD = java.util.regex.Pattern.compile(
@@ -337,46 +469,52 @@ final class CardArt
 			@Override
 			public void onFailure(Call call, IOException e)
 			{
-				fallBack.run();
+				guarded(key, fallBack);
 			}
 
 			@Override
 			public void onResponse(Call call, Response response)
 			{
-				HttpUrl picture = null;
-
-				try (response)
-				{
-					ResponseBody body = response.body();
-
-					if (response.isSuccessful() && body != null)
-					{
-						JsonObject root = onlyMonsterPages(gson.fromJson(body.string(), JsonObject.class));
-						picture = pickPicture(root, name);
-						Info info = pickInfo(root);
-
-						if (info != null)
-						{
-							infos.put(key, info);
-							notifyWaiting(key, false);
-						}
-					}
-				}
-				catch (IOException | RuntimeException e)
-				{
-					log.debug("Monster Log: could not read the page search for {}", name, e);
-				}
-
-				if (picture == null)
-				{
-					fallBack.run();
-				}
-				else
-				{
-					fetch(picture, name, key, onReady, guesses);
-				}
+				guarded(key, () -> searched(name, key, onReady, response, fallBack, guesses));
 			}
 		});
+	}
+
+	/** The wiki's answer to the page search: the first monster page's facts and picture. */
+	private void searched(String name, String key, Runnable onReady, Response response, Runnable fallBack, Runnable guesses)
+	{
+		HttpUrl picture = null;
+
+		try (response)
+		{
+			ResponseBody body = response.body();
+
+			if (response.isSuccessful() && body != null)
+			{
+				JsonObject root = onlyMonsterPages(gson.fromJson(body.string(), JsonObject.class));
+				picture = pickPicture(root, name);
+				Info info = pickInfo(root);
+
+				if (info != null)
+				{
+					infos.put(key, info);
+					notifyWaiting(key, false);
+				}
+			}
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.debug("Monster Log: could not read the page search for {}", name, e);
+		}
+
+		if (picture == null)
+		{
+			fallBack.run();
+		}
+		else
+		{
+			fetch(picture, name, key, onReady, guesses);
+		}
 	}
 
 	/** Keeps only the pages that have a monster infobox, in the order the wiki ranked them. */
@@ -582,6 +720,7 @@ final class CardArt
 		if (index >= files.length)
 		{
 			log.debug("Monster Log: no card picture found for {}", name);
+			done(key);
 			return;
 		}
 
@@ -603,40 +742,48 @@ final class CardArt
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("Monster Log: card picture request failed for {}", name, e);
-				orElse.run();
+				guarded(key, orElse);
 			}
 
 			@Override
 			public void onResponse(Call call, Response response)
 			{
-				try (response)
-				{
-					ResponseBody body = response.body();
-
-					if (!response.isSuccessful() || body == null || body.contentLength() > MAX_DOWNLOAD_BYTES)
-					{
-						orElse.run();
-						return;
-					}
-
-					BufferedImage original = ImageIO.read(new ByteArrayInputStream(body.bytes()));
-
-					if (original == null)
-					{
-						orElse.run();
-						return;
-					}
-
-					BufferedImage small = shrink(original);
-					write(name, key, small);
-					finish(key, small, onReady);
-				}
-				catch (IOException | RuntimeException e)
-				{
-					log.debug("Monster Log: could not use the card picture for {}", name, e);
-				}
+				guarded(key, () -> fetched(name, key, onReady, response, orElse));
 			}
 		});
+	}
+
+	/** The downloaded picture: shrunk, saved and shown. If it isn't usable, orElse tries the next idea. */
+	private void fetched(String name, String key, Runnable onReady, Response response, Runnable orElse)
+	{
+		try (response)
+		{
+			ResponseBody body = response.body();
+
+			if (!response.isSuccessful() || body == null || body.contentLength() > MAX_DOWNLOAD_BYTES)
+			{
+				orElse.run();
+				return;
+			}
+
+			BufferedImage original = ImageIO.read(new ByteArrayInputStream(body.bytes()));
+
+			if (original == null)
+			{
+				orElse.run();
+				return;
+			}
+
+			BufferedImage small = shrink(original);
+			write(name, key, small);
+			finish(key, small, onReady);
+			done(key);
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.debug("Monster Log: could not use the card picture for {}", name, e);
+			done(key);
+		}
 	}
 
 	/** Shrinks a picture to fit the saved size, keeping its shape. Pictures already small enough are kept as they are. */

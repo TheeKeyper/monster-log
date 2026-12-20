@@ -3,120 +3,34 @@ package com.monsterlog;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.GradientPaint;
-import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.Point;
 import java.awt.Polygon;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.TexturePaint;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.awt.event.MouseWheelEvent;
 import java.awt.image.BufferedImage;
-import java.text.NumberFormat;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Random;
-import java.util.function.IntConsumer;
-import javax.swing.JPanel;
-import javax.swing.Timer;
 
 /**
- * The Monster Log window's list, drawn as an open purple book like the plugin's logo: two parchment pages,
- * a grey spine binding at the top and bottom, grey corner pieces and page edges along the bottom.
- * Every letter starts on a left page with its letter, count and progress bar, and its monsters run on
- * across as many pages as they need. Pages turn with an animation, and the book can be closed and opened.
+ * Drawing pieces shared by the plugin's books: the shut purple book with its plate, note and stamp (used on the
+ * card binder), the open book's parchment, edges, binding and fold, the paper grain, blood stains, and the
+ * card-back picture of Death. The Monster Log window itself is MonsterLogWindow.
  */
-final class MonsterLogBook extends JPanel
+final class MonsterLogBook
 {
-	/** One monster on a page. */
-	static final class Entry
-	{
-		final String name;
-		final int count;
-		final long loot;
-
-		Entry(String name, int count, long loot)
-		{
-			this.name = name;
-			this.count = count;
-			this.loot = loot;
-		}
-	}
-
-	/** A letter (or a sorted list) and its monsters. group is the letter's place in the list on the left, or -1. */
-	static final class Section
-	{
-		final int group;
-		final String title;
-		final String countText;
-		final double fraction;
-		final List<Entry> entries;
-
-		Section(int group, String title, String countText, double fraction, List<Entry> entries)
-		{
-			this.group = group;
-			this.title = title;
-			this.countText = countText;
-			this.fraction = fraction;
-			this.entries = entries;
-		}
-	}
-
-	/** Something that shows the right-click menu for a monster. */
-	interface RowMenu
-	{
-		void show(Component invoker, int x, int y, String name);
-	}
-
-	/** One page: a run of a section's monsters. section is -1 for an empty page. */
-	private static final class Page
-	{
-		final int section;
-		final int start;
-		final int end;
-		final boolean head;
-
-		Page(int section, int start, int end, boolean head)
-		{
-			this.section = section;
-			this.start = start;
-			this.end = end;
-			this.head = head;
-		}
-	}
-
-	/** Where everything sits for the current size. */
-	private static final class Geo
-	{
-		Rectangle book;
-		Rectangle left;
-		Rectangle right;
-		int gutterX;
-	}
-
-	private static final int ROW = 32;
-	private static final int HEAD = 96;
-	private static final int FOOT = 26;
-	private static final int TOP_PAD = 6;
-	private static final int EDGE = 40;
-	private static final int INSET = 10;
+	private static final int TILE = 40;
+	private static final int CORNER = 40;
+	// The open book: the purple cover showing around the pages, the fold between them and the page edges at the bottom.
 	private static final int COVER_TOP = 28;
 	private static final int COVER_SIDE = 30;
 	private static final int STRIP = 14;
 	private static final int COVER_BOTTOM = 28 + STRIP + 4;
-	private static final int GUTTER = 24;
-	private static final int TILE = 40;
-	private static final int CORNER = 40;
-	private static final int TURN_MILLIS = 520;
-	private static final int SWING_MILLIS = 1100;
+	static final int GUTTER = 24;
 
 	private static final Color PURPLE = new Color(59, 19, 78);
 	private static final Color COVER_EDGE = new Color(30, 10, 40);
@@ -128,16 +42,8 @@ final class MonsterLogBook extends JPanel
 	static final Color PAGE_TAN = new Color(205, 180, 135);
 	static final Color PAGE_LINE = new Color(184, 160, 116);
 	static final Color PAGE_DARK = new Color(150, 128, 92);
-	private static final Color ROW_LINE = new Color(196, 176, 136);
-	private static final Color DONE_INK = new Color(24, 112, 32);
-	private static final Color TODO_INK = new Color(165, 35, 30);
 	static final Color BROWN_INK = new Color(72, 54, 34);
-	// Dark gold for loot values, readable on the parchment.
-	private static final Color LOOT_INK = new Color(140, 88, 8);
 	static final Color LETTER_INK = new Color(120, 30, 20);
-	private static final Color BAR_DONE = new Color(60, 150, 60);
-	private static final Color BAR_TODO = new Color(185, 70, 60);
-	private static final Color BAR_FRAME = new Color(90, 70, 45);
 	private static final Color GOLD = new Color(178, 148, 62);
 	private static final Color GOLD_DARK = new Color(120, 96, 36);
 	private static final Color GOLD_LIGHT = new Color(214, 186, 100);
@@ -145,844 +51,63 @@ final class MonsterLogBook extends JPanel
 	private static TexturePaint grain;
 	private static BufferedImage deathPicture;
 	private static boolean deathPictureTried;
-	private BufferedImage fadedDeath;
 
-	private final RowMenu rowMenu;
-	private final IntConsumer onGroupShown;
-	private Runnable onChange;
-
-	private List<Section> sections = Collections.emptyList();
-	private final List<Page> pages = new ArrayList<>();
-	private boolean dirty = true;
-	private int laidOutWidth = -1;
-	private int laidOutHeight = -1;
-	private int spread = 0;
-
-	// Where to stay when the pages are laid out again: the section shown and the first monster on its left page.
-	private String anchorTitle = null;
-	private int anchorRow = 0;
-	private int anchorGroup = -1;
-
-	// The page turn.
-	private final Timer timer;
-	private long turnStart;
-	private boolean turnForward;
-	private BufferedImage oldLeft;
-	private BufferedImage oldRight;
-	private BufferedImage newLeft;
-	private BufferedImage newRight;
-
-	// Opening and closing: 0 is shut, 1 is open.
-	private final Timer swingTimer;
-	private double openAmount = 1;
-	private double swingFrom;
-	private double swingTo;
-	private long swingStart;
-	private BufferedImage openLeftHalf;
-	private BufferedImage openRightHalf;
-	private BufferedImage frontCover;
-
-	MonsterLogBook(RowMenu rowMenu, IntConsumer onGroupShown)
+	private MonsterLogBook()
 	{
-		this.rowMenu = rowMenu;
-		this.onGroupShown = onGroupShown;
-		setOpaque(false);
-		setFocusable(true);
-
-		timer = new Timer(15, e ->
-		{
-			if (System.currentTimeMillis() - turnStart >= TURN_MILLIS)
-			{
-				endTurn();
-			}
-
-			repaint();
-		});
-
-		MouseAdapter mouse = new MouseAdapter()
-		{
-			@Override
-			public void mousePressed(MouseEvent e)
-			{
-				requestFocusInWindow();
-
-				if (e.isPopupTrigger())
-				{
-					showMenu(e);
-				}
-			}
-
-			@Override
-			public void mouseReleased(MouseEvent e)
-			{
-				if (e.isPopupTrigger())
-				{
-					showMenu(e);
-				}
-			}
-
-			@Override
-			public void mouseClicked(MouseEvent e)
-			{
-				if (e.getButton() != MouseEvent.BUTTON1)
-				{
-					return;
-				}
-
-				if (!isOpen())
-				{
-					if (openAmount <= 0 && closedRect().contains(e.getPoint()))
-					{
-						open();
-					}
-
-					return;
-				}
-
-				int tab = tabAt(e.getPoint());
-
-				if (tab >= 0)
-				{
-					turnTo(spreadOf(tab));
-					return;
-				}
-
-				int side = turnZone(e.getPoint());
-
-				if (side < 0)
-				{
-					previous();
-				}
-				else if (side > 0)
-				{
-					next();
-				}
-			}
-
-			@Override
-			public void mouseMoved(MouseEvent e)
-			{
-				boolean overClosed = openAmount <= 0 && !swingTimer.isRunning() && closedRect().contains(e.getPoint());
-				setCursor(overClosed || tabAt(e.getPoint()) >= 0 || turnZone(e.getPoint()) != 0 ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
-			}
-
-			@Override
-			public void mouseExited(MouseEvent e)
-			{
-				setCursor(Cursor.getDefaultCursor());
-			}
-
-			@Override
-			public void mouseWheelMoved(MouseWheelEvent e)
-			{
-				if (timer.isRunning() || swingTimer.isRunning())
-				{
-					return;
-				}
-
-				if (e.getWheelRotation() > 0)
-				{
-					next();
-				}
-				else if (e.getWheelRotation() < 0)
-				{
-					previous();
-				}
-			}
-		};
-		addMouseListener(mouse);
-		addMouseMotionListener(mouse);
-		addMouseWheelListener(mouse);
-
-		swingTimer = new Timer(15, e -> swingStep());
 	}
 
-	private void swingStep()
-	{
-		double raw = Math.min(1, (System.currentTimeMillis() - swingStart) / (double) SWING_MILLIS);
-		double eased = 0.5 - 0.5 * Math.cos(Math.PI * raw);
-		openAmount = swingFrom + (swingTo - swingFrom) * eased;
-
-		if (raw >= 1)
-		{
-			openAmount = swingTo;
-			swingTimer.stop();
-			openLeftHalf = openRightHalf = frontCover = null;
-			changed();
-		}
-
-		repaint();
-	}
-
-	/** Told whenever the page, the number of pages, or opening and closing changes, for the buttons under the book. */
-	void setOnChange(Runnable listener)
-	{
-		onChange = listener;
-	}
-
-	private void changed()
-	{
-		if (onChange != null)
-		{
-			onChange.run();
-		}
-	}
-
-	/** True only when the book is fully open and still. */
-	boolean isSettledOpen()
-	{
-		return isOpen();
-	}
-
-	/** True when the book is shut and still. */
-	boolean isClosed()
-	{
-		return openAmount <= 0 && !swingTimer.isRunning();
-	}
-
-	boolean swinging()
-	{
-		return swingTimer.isRunning();
-	}
-
-	boolean canGoBack()
-	{
-		return spread > 0;
-	}
-
-	boolean canGoForward()
-	{
-		return spread < spreadCount() - 1;
-	}
-
-	/** "Pages 1-2 of 30". */
-	String pageText()
-	{
-		layoutPages();
-		int a = spread * 2 + 1;
-		return "Pages " + a + "-" + (a + 1) + " of " + Math.max(2, pages.size());
-	}
-
-	void first()
-	{
-		layoutPages();
-		turnTo(0);
-	}
-
-	void last()
-	{
-		layoutPages();
-		turnTo(spreadCount() - 1);
-	}
-
-	/** Turns to the spread with this page number on it. */
-	void goToPage(int page)
-	{
-		layoutPages();
-		turnTo(Math.max(0, Math.min(spreadCount() - 1, (page - 1) / 2)));
-	}
-
-	/** Turns to the first page of a letter (or other heading), if it is in the book. Returns false if not found. */
-	boolean goToLetter(String text)
-	{
-		layoutPages();
-
-		for (int i = 0; i < sections.size(); i++)
-		{
-			String title = sections.get(i).title;
-			boolean match = title.equalsIgnoreCase(text) || ("#".equals(text) && title.length() > 1);
-
-			if (sections.get(i).group >= 0 && match)
-			{
-				turnTo(spreadOf(i));
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/** Shuts the book straight away, with no animation. */
-	void setClosedNow()
-	{
-		swingTimer.stop();
-		endTurn();
-		openAmount = 0;
-		openLeftHalf = openRightHalf = frontCover = null;
-		changed();
-		repaint();
-	}
-
-	/** Opens the book if it is shut or closing, and closes it if it is open or opening. */
-	void toggleOpen()
-	{
-		boolean headingOpen = swingTimer.isRunning() ? swingTo >= 1 : openAmount >= 1;
-		swingTo(headingOpen ? 0 : 1);
-	}
-
-
-	/** Swings the book open. */
-	void open()
-	{
-		swingTo(1);
-	}
-
-	/** Swings the book shut. */
-	void close()
-	{
-		swingTo(0);
-	}
-
-	private boolean isOpen()
-	{
-		return openAmount >= 1 && !swingTimer.isRunning();
-	}
-
-	private void swingTo(double target)
-	{
-		if (openAmount == target && !swingTimer.isRunning())
-		{
-			return;
-		}
-
-		if (timer.isRunning())
-		{
-			endTurn();
-		}
-
-		layoutPages();
-
-		if (getWidth() <= 0 || getHeight() <= 0)
-		{
-			openAmount = target;
-			changed();
-			return;
-		}
-
-		makeSwingImages();
-		swingFrom = openAmount;
-		swingTo = target;
-		swingStart = System.currentTimeMillis();
-		swingTimer.start();
-		changed();
-	}
-
-	/** New pages to show. Stays on the same letter and place when it can. Call on the Swing thread. */
-	void setSections(List<Section> newSections)
-	{
-		rememberPlace();
-		sections = newSections;
-		dirty = true;
-		openLeftHalf = openRightHalf = frontCover = null;
-		layoutPages();
-		repaint();
-	}
-
-	/** Turns to the first page of the letter in this place in the list on the left. */
-	void showGroup(int group)
-	{
-		layoutPages();
-
-		for (int i = 0; i < sections.size(); i++)
-		{
-			if (sections.get(i).group == group)
-			{
-				turnTo(spreadOf(i));
-				return;
-			}
-		}
-	}
-
-	/** Turns forward, or opens the book when it is shut. */
-	void next()
-	{
-		layoutPages();
-
-		if (openAmount < 1 || swingTimer.isRunning())
-		{
-			open();
-			return;
-		}
-
-		turnTo(spread + 1);
-	}
-
-	/** Turns back, or closes the book from its first pages. */
-	void previous()
-	{
-		layoutPages();
-
-		if (openAmount < 1 || swingTimer.isRunning())
-		{
-			return;
-		}
-
-		if (spread == 0)
-		{
-			close();
-			return;
-		}
-
-		turnTo(spread - 1);
-	}
-
-	private int spreadCount()
-	{
-		return Math.max(1, pages.size() / 2);
-	}
-
-	/** The first spread of a section. */
-	private int spreadOf(int section)
-	{
-		for (int i = 0; i < pages.size(); i++)
-		{
-			if (pages.get(i).section == section)
-			{
-				return i / 2;
-			}
-		}
-
-		return 0;
-	}
-
-	private void rememberPlace()
-	{
-		if (pages.isEmpty() || spread * 2 >= pages.size())
-		{
-			return;
-		}
-
-		Page left = pages.get(spread * 2);
-
-		if (left.section >= 0 && left.section < sections.size())
-		{
-			Section s = sections.get(left.section);
-			anchorTitle = s.title;
-			anchorGroup = s.group;
-			anchorRow = left.start;
-		}
-	}
-
-	/** Splits the sections into pages for the current size. Each section starts on a left page. */
-	private void layoutPages()
-	{
-		int w = getWidth();
-		int h = getHeight();
-
-		if (w <= 0 || h <= 0)
-		{
-			return;
-		}
-
-		if (!dirty && w == laidOutWidth && h == laidOutHeight)
-		{
-			return;
-		}
-
-		if (!dirty)
-		{
-			rememberPlace();
-		}
-
-		dirty = false;
-		openLeftHalf = openRightHalf = frontCover = null;
-		int pagesBefore = pages.size();
-		laidOutWidth = w;
-		laidOutHeight = h;
-		pages.clear();
-
-		Geo geo = geo();
-		int fit = Math.max(1, (geo.left.height - FOOT - TOP_PAD) / ROW);
-		int fitHead = Math.max(1, (geo.left.height - FOOT - TOP_PAD - HEAD) / ROW);
-
-		for (int si = 0; si < sections.size(); si++)
-		{
-			int n = sections.get(si).entries.size();
-			int pos = 0;
-			boolean first = true;
-
-			do
-			{
-				int cap = first ? fitHead : fit;
-				pages.add(new Page(si, pos, Math.min(n, pos + cap), first));
-				pos += cap;
-				first = false;
-			}
-			while (pos < n);
-
-			if (pages.size() % 2 == 1)
-			{
-				pages.add(new Page(-1, 0, 0, false));
-			}
-		}
-
-		if (pages.isEmpty())
-		{
-			pages.add(new Page(-1, 0, 0, false));
-			pages.add(new Page(-1, 0, 0, false));
-		}
-
-		// Back to the same section and place, or the nearest letter after it.
-		int target = 0;
-
-		if (anchorTitle != null)
-		{
-			int best = -1;
-
-			for (int i = 0; i < pages.size(); i += 2)
-			{
-				Page p = pages.get(i);
-
-				if (p.section < 0)
-				{
-					continue;
-				}
-
-				Section s = sections.get(p.section);
-
-				if (s.title.equals(anchorTitle) && s.group == anchorGroup)
-				{
-					if (best < 0 || p.start <= anchorRow)
-					{
-						best = i / 2;
-					}
-				}
-			}
-
-			if (best < 0 && anchorGroup >= 0)
-			{
-				for (int i = 0; i < pages.size(); i += 2)
-				{
-					Page p = pages.get(i);
-
-					if (p.section >= 0 && sections.get(p.section).group >= anchorGroup)
-					{
-						best = i / 2;
-						break;
-					}
-				}
-			}
-
-			target = Math.max(0, best);
-		}
-
-		int before = spread;
-		spread = Math.min(target, spreadCount() - 1);
-		tellGroup();
-
-		if (spread != before || pages.size() != pagesBefore)
-		{
-			changed();
-		}
-	}
-
-	private void tellGroup()
-	{
-		if (onGroupShown == null || spread * 2 >= pages.size())
-		{
-			return;
-		}
-
-		Page left = pages.get(spread * 2);
-
-		if (left.section >= 0)
-		{
-			onGroupShown.accept(sections.get(left.section).group);
-		}
-	}
-
-	/** Turns to a spread with the page-turn animation. */
-	private void turnTo(int target)
-	{
-		if (timer.isRunning())
-		{
-			endTurn();
-		}
-
-		if (target < 0 || target >= spreadCount() || target == spread)
-		{
-			if (!isOpen() && target == spread)
-			{
-				open();
-			}
-
-			return;
-		}
-
-		// While shut (or swinging), go straight to the page and open the book there.
-		if (!isOpen())
-		{
-			spread = target;
-			rememberPlace();
-			tellGroup();
-			changed();
-			open();
-			repaint();
-			return;
-		}
-
-		Geo geo = geo();
-		oldLeft = pageImage(spread * 2, geo.left.width, geo.left.height, true);
-		oldRight = pageImage(spread * 2 + 1, geo.right.width, geo.right.height, false);
-		turnForward = target > spread;
-		spread = target;
-		rememberPlace();
-		newLeft = pageImage(spread * 2, geo.left.width, geo.left.height, true);
-		newRight = pageImage(spread * 2 + 1, geo.right.width, geo.right.height, false);
-		turnStart = System.currentTimeMillis();
-		timer.start();
-		tellGroup();
-		changed();
-		repaint();
-	}
-
-	private void endTurn()
-	{
-		timer.stop();
-		oldLeft = oldRight = newLeft = newRight = null;
-		repaint();
-	}
-
-	private Geo geo()
-	{
-		Geo g = new Geo();
-		int w = getWidth();
-		int h = getHeight();
-		g.book = new Rectangle(INSET, INSET, Math.max(0, w - INSET * 2), Math.max(0, h - INSET * 2));
-		int pageW = Math.max(40, (g.book.width - COVER_SIDE * 2 - GUTTER) / 2);
-		int pageH = Math.max(40, g.book.height - COVER_TOP - COVER_BOTTOM);
-		int x = g.book.x + (g.book.width - (pageW * 2 + GUTTER)) / 2;
-		int y = g.book.y + COVER_TOP;
-		g.left = new Rectangle(x, y, pageW, pageH);
-		g.gutterX = x + pageW;
-		g.right = new Rectangle(x + pageW + GUTTER, y, pageW, pageH);
-		return g;
-	}
-
-	/** -1 over the left page's outer edge or back arrow, 1 over the right page's, 0 anywhere else. */
-	private int turnZone(Point p)
-	{
-		if (timer.isRunning() || !isOpen())
-		{
-			return 0;
-		}
-
-		Geo geo = geo();
-		boolean canBack = true;
-		boolean canForward = spread < spreadCount() - 1;
-		Rectangle backZone = new Rectangle(geo.left.x - COVER_SIDE, geo.left.y, EDGE + COVER_SIDE, geo.left.height);
-		Rectangle backArrow = new Rectangle(geo.left.x, geo.left.y + geo.left.height - FOOT, 60, FOOT);
-		Rectangle forwardZone = new Rectangle(geo.right.x + geo.right.width - EDGE, geo.right.y, EDGE + COVER_SIDE, geo.right.height);
-		Rectangle forwardArrow = new Rectangle(geo.right.x + geo.right.width - 60, geo.right.y + geo.right.height - FOOT, 60, FOOT);
-
-		if (canBack && (backZone.contains(p) || backArrow.contains(p)))
-		{
-			return -1;
-		}
-
-		if (canForward && (forwardZone.contains(p) || forwardArrow.contains(p)))
-		{
-			return 1;
-		}
-
-		return 0;
-	}
-
-	private void showMenu(MouseEvent e)
-	{
-		if (timer.isRunning() || !isOpen() || rowMenu == null)
-		{
-			return;
-		}
-
-		layoutPages();
-		Geo geo = geo();
-		Rectangle page = geo.left.contains(e.getPoint()) ? geo.left : geo.right.contains(e.getPoint()) ? geo.right : null;
-
-		if (page == null)
-		{
-			return;
-		}
-
-		int index = spread * 2 + (page == geo.left ? 0 : 1);
-
-		if (index >= pages.size())
-		{
-			return;
-		}
-
-		Page p = pages.get(index);
-
-		if (p.section < 0)
-		{
-			return;
-		}
-
-		int top = page.y + TOP_PAD + (p.head ? HEAD : 0);
-		int row = (e.getY() - top) / ROW;
-
-		if (e.getY() < top || row < 0 || p.start + row >= p.end)
-		{
-			return;
-		}
-
-		rowMenu.show(this, e.getX(), e.getY(), sections.get(p.section).entries.get(p.start + row).name);
-	}
-
-	@Override
-	protected void paintComponent(Graphics g)
-	{
-		super.paintComponent(g);
-		layoutPages();
-
-		Graphics2D g2 = (Graphics2D) g.create();
-		g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-		g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-		Geo geo = geo();
-
-		if (openAmount < 1 || swingTimer.isRunning())
-		{
-			paintSwing(g2);
-			g2.dispose();
-			return;
-		}
-
-		paintOpenBook(g2, geo);
-		g2.dispose();
-	}
-
-	/** The open book: cover, the two pages (or a page turning) and the fold between them. */
-	private void paintOpenBook(Graphics2D g2, Geo geo)
-	{
-		paintCover(g2, geo);
-		paintTabs(g2, geo);
-
-		if (timer.isRunning() && oldLeft != null)
-		{
-			paintTurn(g2, geo);
-		}
-		else
-		{
-			paintPageAt(g2, spread * 2, geo.left, true);
-			paintPageAt(g2, spread * 2 + 1, geo.right, false);
-		}
-
-		paintGutter(g2, geo);
-	}
-
-	/** Where the open book splits into its two halves: the middle of the fold. */
-	private int splitX()
-	{
-		return geo().gutterX + GUTTER / 2;
-	}
-
-	/** The shut book: the right half's size, in the middle. */
-	private Rectangle closedRect()
-	{
-		Geo geo = geo();
-		int w = geo.book.x + geo.book.width - splitX();
-		return new Rectangle(geo.book.x + (geo.book.width - w) / 2, geo.book.y, w, geo.book.height);
-	}
-
-	/** Pictures of the open book's two halves and of the front cover, for the swing. */
-	private void makeSwingImages()
-	{
-		if (openLeftHalf != null && frontCover != null)
-		{
-			return;
-		}
-
-		Geo geo = geo();
-		BufferedImage whole = new BufferedImage(Math.max(1, getWidth()), Math.max(1, getHeight()), BufferedImage.TYPE_INT_ARGB);
-		Graphics2D ig = whole.createGraphics();
-		ig.setFont(getFont());
-		ig.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-		paintOpenBook(ig, geo);
-		ig.dispose();
-
-		int split = splitX();
-		int top = geo.book.y;
-		int h = Math.max(1, geo.book.height);
-		openLeftHalf = whole.getSubimage(geo.book.x, top, Math.max(1, split - geo.book.x), h);
-		openRightHalf = whole.getSubimage(split, top, Math.max(1, geo.book.x + geo.book.width - split), h);
-
-		Rectangle closed = closedRect();
-		frontCover = new BufferedImage(Math.max(1, closed.width), h, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D cg = frontCover.createGraphics();
-		cg.setFont(getFont());
-		cg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-		paintFrontCover(cg, closed.width, h);
-		cg.dispose();
-	}
-
-	/**
-	 * The book shut, opening or closing. The book slides from the middle to its open place while the front cover
-	 * folds in toward the spine, then the left half of the open book unfolds out from it.
-	 */
-	private void paintSwing(Graphics2D g)
-	{
-		makeSwingImages();
-		double a = Math.max(0, Math.min(1, openAmount));
-		Rectangle closed = closedRect();
-		int split = splitX();
-		int dx = (int) Math.round((1 - a) * (closed.x - split));
-		int top = closed.y;
-		int h = closed.height;
-		double lift = Math.sin(Math.PI * a) * 0.03;
-
-		if (a <= 0)
-		{
-			g.drawImage(frontCover, closed.x, top, null);
-			return;
-		}
-
-		g.drawImage(openRightHalf, split + dx, top, null);
-
-		if (a < 0.5)
-		{
-			shadeUnder(g, new Rectangle(split + dx, top, openRightHalf.getWidth(), h), 1 - 2 * a, false);
-			int w = (int) Math.round(frontCover.getWidth() * (1 - 2 * a));
-			drawSwinging(g, frontCover, split + dx, top, w, h, lift, a * 2);
-		}
-		else
-		{
-			int w = (int) Math.round(openLeftHalf.getWidth() * (2 * a - 1));
-			drawSwinging(g, openLeftHalf, split + dx - w, top, w, h, lift, 2 - a * 2);
-		}
-	}
-
-	private static void drawSwinging(Graphics2D g, BufferedImage img, int x, int y, int w, int h, double lift, double dark)
-	{
-		if (w <= 0)
-		{
-			return;
-		}
-
-		int extra = (int) Math.round(h * lift);
-		g.drawImage(img, x, y - extra, w, h + extra * 2, null);
-
-		// Darken only the picture, not the clear corners around it.
-		BufferedImage shade = new BufferedImage(w, h + extra * 2, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D sg = shade.createGraphics();
-		sg.drawImage(img, 0, 0, w, h + extra * 2, null);
-		sg.setComposite(AlphaComposite.SrcAtop);
-		sg.setColor(new Color(20, 8, 26, (int) Math.round(Math.min(1, Math.max(0, dark)) * 120)));
-		sg.fillRect(0, 0, w, h + extra * 2);
-		sg.dispose();
-		g.drawImage(shade, x, y - extra, null);
-	}
-
-	/**
-	 * The front of the shut book, like the logo: purple with soft squares, a grey spine, grey corners and a gold plate,
-	 * with the page edges and a little of the back cover showing on the right and along the bottom.
-	 */
-	private void paintFrontCover(Graphics2D g, int w, int h)
+	/** The front of the shut Monster Log: the shut book with its gold plate and Death's taped note. */
+	static void paintShutLog(Graphics2D g, Font baseFont, int w, int h)
 	{
 		int[] front = paintClosedShell(g, w, h);
-		paintPlate(g, getFont(), "Death's Monster Log", front[0], front[1], front[2]);
-		paintNote(g, getFont(), front[0], front[1], front[2], 0.61, "Dear mortal,",
+		paintPlate(g, baseFont, "Death's Monster Log", front[0], front[1], front[2]);
+		paintNote(g, baseFont, front[0], front[1], front[2], 0.61, "Dear mortal,",
 			new String[] {"Please return the log to my office when finished."}, 1, "- Death", false, false);
-		paintOpenHint(g, getFont(), front[0], front[1], front[2]);
+	}
+
+	/**
+	 * The open book, drawn at 0,0, w by h: purple cover, two parchment pages (Death faded into the right one), the
+	 * fold and spine binding between them, page edges along the bottom and grey corners. Returns where it splits into
+	 * two halves: the middle of the fold.
+	 */
+	static int paintOpenLog(Graphics2D g, int w, int h)
+	{
+		int pageW = Math.max(40, (w - COVER_SIDE * 2 - GUTTER) / 2);
+		int pageH = Math.max(40, h - COVER_TOP - COVER_BOTTOM);
+		int x = (w - (pageW * 2 + GUTTER)) / 2;
+		int y = COVER_TOP;
+		int gutterX = x + pageW;
+
+		paintSquares(g, 0, 0, w, h);
+		g.setColor(COVER_EDGE);
+		g.setStroke(new BasicStroke(2f));
+		g.drawRect(1, 1, w - 2, h - 2);
+
+		for (int px : new int[] {x, gutterX + GUTTER})
+		{
+			paintPageEdge(g, px, pageW, y + pageH + 4, STRIP);
+			Graphics2D pg = (Graphics2D) g.create(px, y, pageW, pageH);
+			paintPaper(pg, pageW, pageH, px == x);
+
+			if (px != x)
+			{
+				paintFadedDeath(pg, pageW, pageH);
+			}
+
+			pg.setColor(PAPER_EDGE);
+			pg.setStroke(new BasicStroke(1f));
+			pg.drawRect(0, 0, pageW - 1, pageH - 1);
+			pg.dispose();
+		}
+
+		paintBinding(g, gutterX, 2, y, GUTTER);
+		paintBinding(g, gutterX, y + pageH, h - 3, GUTTER);
+		paintFold(g, gutterX, y, y + pageH, GUTTER);
+		corner(g, new int[] {0, CORNER, 0}, new int[] {0, 0, CORNER});
+		corner(g, new int[] {w - 1, w - 1 - CORNER, w - 1}, new int[] {0, 0, CORNER});
+		corner(g, new int[] {0, 0, CORNER}, new int[] {h - 1, h - 1 - CORNER, h - 1});
+		corner(g, new int[] {w - 1, w - 1, w - 1 - CORNER}, new int[] {h - 1, h - 1 - CORNER, h - 1});
+		return gutterX + GUTTER / 2;
 	}
 
 	/**
@@ -1078,22 +203,6 @@ final class MonsterLogBook extends JPanel
 		corner(g, new int[] {cw - 1, cw - 1 - CORNER, cw - 1}, new int[] {0, 0, CORNER});
 		corner(g, new int[] {cw - 1, cw - 1, cw - 1 - CORNER}, new int[] {ch - 1, ch - 1 - CORNER, ch - 1});
 		return new int[] {spineW, cw, ch};
-	}
-
-	/** "Click to open" in gold near the bottom of a shut book's front cover. Also used on the card binder. */
-	static void paintOpenHint(Graphics2D g, Font baseFont, int spineW, int cw, int ch)
-	{
-		Font font = baseFont.deriveFont(Font.BOLD, 20f);
-		FontMetrics fm = g.getFontMetrics(font);
-		String words = "Click to open";
-		int x = spineW + (cw - spineW - fm.stringWidth(words)) / 2;
-		int y = ch - 18 - fm.getDescent();
-		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-		g.setFont(font);
-		g.setColor(COVER_EDGE);
-		g.drawString(words, x + 1, y + 1);
-		g.setColor(GOLD_LIGHT);
-		g.drawString(words, x, y);
 	}
 
 	/** The gold plate near the top of the front cover, with a name on it. Returns the plate's bottom edge. */
@@ -1400,265 +509,6 @@ final class MonsterLogBook extends JPanel
 		return path;
 	}
 
-	private void paintPageAt(Graphics2D g, int index, Rectangle r, boolean leftSide)
-	{
-		Graphics2D pg = (Graphics2D) g.create(r.x, r.y, r.width, r.height);
-		paintPage(pg, index, r.width, r.height, leftSide);
-		pg.dispose();
-	}
-
-	private BufferedImage pageImage(int index, int w, int h, boolean leftSide)
-	{
-		BufferedImage img = new BufferedImage(Math.max(1, w), Math.max(1, h), BufferedImage.TYPE_INT_ARGB);
-		Graphics2D ig = img.createGraphics();
-		ig.setFont(getFont());
-		ig.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-		paintPage(ig, index, w, h, leftSide);
-		ig.dispose();
-		return img;
-	}
-
-	/** The turning page: it folds toward the spine, then the new page opens out on the other side. */
-	private void paintTurn(Graphics2D g, Geo geo)
-	{
-		double raw = Math.min(1, (System.currentTimeMillis() - turnStart) / (double) TURN_MILLIS);
-		double t = 0.5 - 0.5 * Math.cos(Math.PI * raw);
-		Rectangle l = geo.left;
-		Rectangle r = geo.right;
-		double lift = Math.sin(Math.PI * t) * 0.035;
-
-		if (turnForward)
-		{
-			g.drawImage(oldLeft, l.x, l.y, null);
-			g.drawImage(newRight, r.x, r.y, null);
-
-			if (t < 0.5)
-			{
-				shadeUnder(g, r, (1 - 2 * t), false);
-				int w = (int) Math.round(r.width * (1 - 2 * t));
-				drawTurning(g, oldRight, r.x, r.y, w, r.height, lift, t * 2);
-			}
-			else
-			{
-				shadeUnder(g, l, (2 * t - 1), true);
-				int w = (int) Math.round(l.width * (2 * t - 1));
-				drawTurning(g, newLeft, l.x + l.width - w, l.y, w, l.height, lift, 2 - t * 2);
-			}
-		}
-		else
-		{
-			g.drawImage(newLeft, l.x, l.y, null);
-			g.drawImage(oldRight, r.x, r.y, null);
-
-			if (t < 0.5)
-			{
-				shadeUnder(g, l, (1 - 2 * t), true);
-				int w = (int) Math.round(l.width * (1 - 2 * t));
-				drawTurning(g, oldLeft, l.x + l.width - w, l.y, w, l.height, lift, t * 2);
-			}
-			else
-			{
-				shadeUnder(g, r, (2 * t - 1), false);
-				int w = (int) Math.round(r.width * (2 * t - 1));
-				drawTurning(g, newRight, r.x, r.y, w, r.height, lift, 2 - t * 2);
-			}
-		}
-	}
-
-	/** The turning page squeezed to its width, a little taller in the middle of the turn, darker as it stands up. */
-	private static void drawTurning(Graphics2D g, BufferedImage img, int x, int y, int w, int h, double lift, double dark)
-	{
-		if (w <= 0)
-		{
-			return;
-		}
-
-		int extra = (int) Math.round(h * lift);
-		g.drawImage(img, x, y - extra, w, h + extra * 2, null);
-		g.setColor(new Color(40, 25, 10, (int) Math.round(Math.min(1, Math.max(0, dark)) * 110)));
-		g.fillRect(x, y - extra, w, h + extra * 2);
-		g.setColor(PAPER_EDGE);
-		g.drawRect(x, y - extra, w - 1, h + extra * 2 - 1);
-	}
-
-	/** A soft shadow on the page underneath, next to the turning page. */
-	private static void shadeUnder(Graphics2D g, Rectangle page, double amount, boolean leftSide)
-	{
-		int alpha = (int) Math.round(90 * Math.max(0, Math.min(1, amount)));
-		int spineX = leftSide ? page.x + page.width : page.x;
-		int far = leftSide ? spineX - page.width : spineX + page.width;
-		g.setPaint(new GradientPaint(spineX, 0, new Color(30, 20, 10, alpha), far, 0, new Color(30, 20, 10, 0)));
-		g.fillRect(page.x, page.y, page.width, page.height);
-	}
-
-	/** A letter tab sticking out from the side of the pages. */
-	private static final class Tab
-	{
-		final int section;
-		final Rectangle bounds;
-		final boolean leftSide;
-		final boolean current;
-
-		Tab(int section, Rectangle bounds, boolean leftSide, boolean current)
-		{
-			this.section = section;
-			this.bounds = bounds;
-			this.leftSide = leftSide;
-			this.current = current;
-		}
-	}
-
-	private static final int TAB_OUT = 22;
-	private static final int TAB_TUCK = 6;
-
-	/**
-	 * The letter tabs down the outside edges of the pages, like an index. Each letter keeps its own height;
-	 * the current letter and the ones before it sit on the left, the letters still to come on the right.
-	 */
-	private List<Tab> tabs(Geo geo)
-	{
-		List<Tab> out = new ArrayList<>();
-		List<Integer> letters = new ArrayList<>();
-
-		for (int i = 0; i < sections.size(); i++)
-		{
-			if (sections.get(i).group >= 0)
-			{
-				letters.add(i);
-			}
-		}
-
-		if (letters.isEmpty() || pages.isEmpty())
-		{
-			return out;
-		}
-
-		int current = -1;
-
-		if (spread * 2 < pages.size())
-		{
-			current = pages.get(spread * 2).section;
-		}
-
-		int top = geo.left.y + 4;
-		int span = geo.left.height - 8;
-		int slot = Math.max(10, span / letters.size());
-		int tabH = Math.max(8, Math.min(26, slot - 2));
-
-		for (int n = 0; n < letters.size(); n++)
-		{
-			int si = letters.get(n);
-			boolean left = si <= current;
-			int y = top + n * slot + (slot - tabH) / 2;
-			Rectangle r = left
-				? new Rectangle(geo.left.x - TAB_OUT, y, TAB_OUT + TAB_TUCK, tabH)
-				: new Rectangle(geo.right.x + geo.right.width - TAB_TUCK, y, TAB_OUT + TAB_TUCK, tabH);
-			out.add(new Tab(si, r, left, si == current));
-		}
-
-		return out;
-	}
-
-	/** The section of the letter tab under the mouse, or -1. */
-	private int tabAt(Point p)
-	{
-		if (!isOpen() || timer.isRunning())
-		{
-			return -1;
-		}
-
-		for (Tab tab : tabs(geo()))
-		{
-			Rectangle hit = new Rectangle(tab.bounds);
-
-			if (tab.leftSide)
-			{
-				hit.width -= TAB_TUCK;
-			}
-			else
-			{
-				hit.x += TAB_TUCK;
-				hit.width -= TAB_TUCK;
-			}
-
-			if (hit.contains(p))
-			{
-				return tab.section;
-			}
-		}
-
-		return -1;
-	}
-
-	private void paintTabs(Graphics2D g, Geo geo)
-	{
-		Font font = getFont().deriveFont(Font.BOLD, 16f);
-		g.setFont(font);
-		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-		FontMetrics fm = g.getFontMetrics();
-
-		for (Tab tab : tabs(geo))
-		{
-			Rectangle r = tab.bounds;
-			g.setColor(tab.current ? PAPER : PAGE_TAN);
-			g.fillRoundRect(r.x, r.y, r.width, r.height, 8, 8);
-			g.setColor(PAGE_DARK);
-			g.setStroke(new BasicStroke(1f));
-			g.drawRoundRect(r.x, r.y, r.width - 1, r.height - 1, 8, 8);
-
-			// Single letters as they are; "Other" (everything that isn't a letter) gets a # so it fits like the rest.
-			String title = sections.get(tab.section).title;
-			String letter = title.length() == 1 ? title : "#";
-			int outX = tab.leftSide ? r.x : r.x + TAB_TUCK;
-			int textX = outX + (TAB_OUT - fm.stringWidth(letter)) / 2;
-			int textY = r.y + (r.height - fm.getHeight()) / 2 + fm.getAscent();
-
-			if (r.height >= 12)
-			{
-				g.setColor(tab.current ? LETTER_INK : BROWN_INK);
-				g.drawString(letter, textX, textY);
-			}
-		}
-	}
-
-	private void paintCover(Graphics2D g, Geo geo)
-	{
-		Rectangle b = geo.book;
-
-		if (b.width <= 0 || b.height <= 0)
-		{
-			return;
-		}
-
-		paintSquares(g, b.x, b.y, b.width, b.height);
-
-		g.setColor(COVER_EDGE);
-		g.setStroke(new BasicStroke(2f));
-		g.drawRect(b.x + 1, b.y + 1, b.width - 2, b.height - 2);
-
-		// Page edges along the bottom, under each page.
-		int stripY = geo.left.y + geo.left.height + 4;
-
-		for (Rectangle p : new Rectangle[] {geo.left, geo.right})
-		{
-			paintPageEdge(g, p.x, p.width, stripY, STRIP);
-		}
-
-		// The spine binding shows only at the top and the bottom.
-		paintBinding(g, geo.gutterX, b.y + 2, geo.left.y);
-		paintBinding(g, geo.gutterX, geo.left.y + geo.left.height, b.y + b.height - 3);
-
-		// Grey corner pieces on all four corners.
-		int x0 = b.x;
-		int y0 = b.y;
-		int x1 = b.x + b.width - 1;
-		int y1 = b.y + b.height - 1;
-		corner(g, new int[] {x0, x0 + CORNER, x0}, new int[] {y0, y0, y0 + CORNER});
-		corner(g, new int[] {x1, x1 - CORNER, x1}, new int[] {y0, y0, y0 + CORNER});
-		corner(g, new int[] {x0, x0, x0 + CORNER}, new int[] {y1, y1 - CORNER, y1});
-		corner(g, new int[] {x1, x1, x1 - CORNER}, new int[] {y1, y1 - CORNER, y1});
-	}
-
 	/** The tan edges of the pages, showing under a page of the open book. */
 	static void paintPageEdge(Graphics2D g, int pageX, int pageW, int y, int h)
 	{
@@ -1717,11 +567,6 @@ final class MonsterLogBook extends JPanel
 		g.drawPolygon(p);
 	}
 
-	private static void paintBinding(Graphics2D g, int x, int y0, int y1)
-	{
-		paintBinding(g, x, y0, y1, GUTTER);
-	}
-
 	/** A piece of the grey spine binding, width wide, from y0 to y1. */
 	static void paintBinding(Graphics2D g, int x, int y0, int y1, int width)
 	{
@@ -1744,12 +589,6 @@ final class MonsterLogBook extends JPanel
 		g.setColor(METAL_DARK);
 		g.drawLine(x + width - 1, y0, x + width - 1, y1);
 		g.drawLine(x, y1 - 1, x + width - 1, y1 - 1);
-	}
-
-	/** The fold between the pages: darkest in the middle. */
-	private static void paintGutter(Graphics2D g, Geo geo)
-	{
-		paintFold(g, geo.gutterX, geo.left.y, geo.left.y + geo.left.height, GUTTER);
 	}
 
 	/** The fold where two pages meet, width wide: darkest in the middle. */
@@ -1777,88 +616,8 @@ final class MonsterLogBook extends JPanel
 		g.fillRect(0, 0, w, h);
 	}
 
-	/** One parchment page, drawn at 0,0. */
-	private void paintPage(Graphics2D g, int index, int w, int h, boolean leftSide)
-	{
-		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-		paintPaper(g, w, h, leftSide);
-
-		// An old blood stain, soaked faintly into the paper under the writing: exactly one on every two-page spread,
-		// on the left or right page. The same page always has the same stain (or none), so they don't move about.
-		int stainedSide = new Random((index / 2) * 104729L + 31).nextInt(2);
-		Random stains = new Random(index * 7919L + 17);
-
-		if (index >= 0 && index % 2 == stainedSide)
-		{
-			double r = 14 + stains.nextInt(16);
-			double sx = 30 + stains.nextDouble() * Math.max(1, w - 60);
-			double sy = 40 + stains.nextDouble() * Math.max(1, h - FOOT - 80);
-			Graphics2D sg = (Graphics2D) g.create();
-			sg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-			sg.clipRect(0, 0, w, h);
-			paintStain(sg, sx, sy, r, stains, 48);
-			sg.dispose();
-		}
-
-		g.setColor(PAPER_EDGE);
-		g.setStroke(new BasicStroke(1f));
-		g.drawRect(0, 0, w - 1, h - 1);
-
-		Font small = getFont().deriveFont(Font.PLAIN, 16f);
-		Font big = getFont().deriveFont(Font.BOLD, 32f);
-
-		if (index >= 0 && index < pages.size())
-		{
-			Page p = pages.get(index);
-
-			if (p.section >= 0 && p.section < sections.size())
-			{
-				Section s = sections.get(p.section);
-				int y = TOP_PAD;
-
-				if (p.head)
-				{
-					paintHeading(g, s, w, big, small);
-					y += HEAD;
-				}
-
-				g.setFont(small);
-				FontMetrics fm = g.getFontMetrics();
-
-				for (int i = p.start; i < p.end; i++)
-				{
-					paintEntry(g, s.entries.get(i), y, w, fm);
-					y += ROW;
-				}
-			}
-			else
-			{
-				paintFadedDeath(g, w, h);
-			}
-
-			// Page number and the arrow on the outer corner.
-			g.setFont(small);
-			FontMetrics fm = g.getFontMetrics();
-			String number = String.valueOf(index + 1);
-			int baseline = h - (FOOT - fm.getAscent()) / 2 - 3;
-			g.setColor(PAGE_DARK);
-			g.drawString(number, (w - fm.stringWidth(number)) / 2, baseline);
-
-			boolean arrow = leftSide || spread < spreadCount() - 1;
-
-			if (arrow && !timer.isRunning())
-			{
-				int cy = h - FOOT / 2 - 1;
-				int cx = leftSide ? 22 : w - 22;
-				int d = leftSide ? -1 : 1;
-				g.setColor(BROWN_INK);
-				g.fillPolygon(new int[] {cx + d * 7, cx - d * 5, cx - d * 5}, new int[] {cy, cy - 7, cy + 7}, 3);
-			}
-		}
-	}
-
-	/** A blank page shows the card-back picture (monsterlog_cardback.png), faded into the paper. */
-	private void paintFadedDeath(Graphics2D g, int w, int h)
+	/** Death's picture (the card-back picture) in the middle of a page, faded into the paper, like the old book's blank pages. */
+	private static void paintFadedDeath(Graphics2D g, int w, int h)
 	{
 		BufferedImage source = deathPicture();
 
@@ -1868,25 +627,20 @@ final class MonsterLogBook extends JPanel
 		}
 
 		int maxW = (int) Math.round((w - 60) * 0.8);
-		int maxH = (int) Math.round((h - FOOT - 60) * 0.8);
+		int maxH = (int) Math.round((h - 60) * 0.8);
 		double scale = Math.min(maxW / (double) source.getWidth(), maxH / (double) source.getHeight());
 		int pw = Math.max(1, (int) Math.round(source.getWidth() * scale));
 		int ph = Math.max(1, (int) Math.round(source.getHeight() * scale));
 
-		if (fadedDeath == null || fadedDeath.getWidth() != pw || fadedDeath.getHeight() != ph)
+		// Shrunk in halves so it stays smooth, then made see-through.
+		BufferedImage img = source;
+
+		while (img.getWidth() >= pw * 2 && img.getHeight() >= ph * 2)
 		{
-			// Shrunk in halves so it stays smooth, then made see-through.
-			BufferedImage img = source;
-
-			while (img.getWidth() >= pw * 2 && img.getHeight() >= ph * 2)
-			{
-				img = resized(img, img.getWidth() / 2, img.getHeight() / 2, 1f);
-			}
-
-			fadedDeath = resized(img, pw, ph, 0.2f);
+			img = resized(img, img.getWidth() / 2, img.getHeight() / 2, 1f);
 		}
 
-		g.drawImage(fadedDeath, (w - pw) / 2, (h - FOOT - ph) / 2, null);
+		g.drawImage(resized(img, pw, ph, 0.2f), (w - pw) / 2, (h - ph) / 2, null);
 	}
 
 	private static BufferedImage resized(BufferedImage src, int w, int h, float alpha)
@@ -1901,6 +655,7 @@ final class MonsterLogBook extends JPanel
 		return out;
 	}
 
+	/** The card-back picture (monsterlog_cardback.png), loaded once. Null if it can't be read. */
 	static synchronized BufferedImage deathPicture()
 	{
 		if (!deathPictureTried)
@@ -1916,121 +671,12 @@ final class MonsterLogBook extends JPanel
 			}
 			catch (java.io.IOException | RuntimeException e)
 			{
-				// Blank pages then stay plain.
+				// The pages then stay plain.
 				deathPicture = null;
 			}
 		}
 
 		return deathPicture;
-	}
-
-	/** The letter, how many are done and a progress bar, at the top of a letter's first page. */
-	private void paintHeading(Graphics2D g, Section s, int w, Font big, Font small)
-	{
-		Font titleFont = big;
-		FontMetrics fm = g.getFontMetrics(titleFont);
-
-		for (float size : new float[] {24f, 16f})
-		{
-			if (fm.stringWidth(s.title) <= w - 24)
-			{
-				break;
-			}
-
-			titleFont = titleFont.deriveFont(size);
-			fm = g.getFontMetrics(titleFont);
-		}
-
-		g.setFont(titleFont);
-		g.setColor(LETTER_INK);
-		g.drawString(s.title, (w - fm.stringWidth(s.title)) / 2, 6 + fm.getAscent());
-
-		g.setFont(small);
-		FontMetrics sm = g.getFontMetrics();
-		g.setColor(BROWN_INK);
-		g.drawString(s.countText, (w - sm.stringWidth(s.countText)) / 2, 44 + sm.getAscent());
-
-		int barX = 24;
-		int barW = w - 48;
-		int barY = 68;
-		g.setColor(BAR_FRAME);
-		g.fillRect(barX - 1, barY - 1, barW + 2, 10);
-		g.setColor(BAR_TODO);
-		g.fillRect(barX, barY, barW, 8);
-		g.setColor(BAR_DONE);
-		g.fillRect(barX, barY, (int) Math.round(barW * Math.max(0, Math.min(1, s.fraction))), 8);
-
-		g.setColor(PAGE_DARK);
-		g.drawLine(64, HEAD - 6, w - 64, HEAD - 6);
-	}
-
-	private static void paintEntry(Graphics2D g, Entry e, int y, int w, FontMetrics fm)
-	{
-		boolean done = e.count > 0;
-		int baseline = y + (ROW - fm.getHeight()) / 2 + fm.getAscent();
-
-		if (done)
-		{
-			Graphics2D cg = (Graphics2D) g.create();
-			cg.setColor(DONE_INK);
-			cg.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-			int cy = y + ROW / 2 - 8;
-			cg.drawLine(16, cy + 8, 20, cy + 12);
-			cg.drawLine(20, cy + 12, 27, cy + 3);
-			cg.dispose();
-		}
-
-		int nameX = 34;
-		int countRight = w - 30;
-		String count = done ? NumberFormat.getIntegerInstance().format(e.count) + (e.count == 1 ? " kill" : " kills") : "";
-		int countW = fm.stringWidth(count);
-
-		// Loot sits in its own column, lined up left of the widest usual kill count.
-		String lootText = done && e.loot > 0 ? MonsterLogPanel.gp(e.loot) : "";
-		int lootRight = countRight - fm.stringWidth("9,999 kills") - 14;
-		int nameRoom = lootText.isEmpty() ? countRight - nameX - (countW > 0 ? countW + 10 : 0)
-			: lootRight - fm.stringWidth(lootText) - nameX - 10;
-
-		g.setColor(done ? DONE_INK : TODO_INK);
-		g.drawString(fit(e.name, fm, nameRoom), nameX, baseline);
-
-		if (!lootText.isEmpty())
-		{
-			g.setColor(LOOT_INK);
-			g.drawString(lootText, lootRight - fm.stringWidth(lootText), baseline);
-		}
-
-		if (!count.isEmpty())
-		{
-			g.setColor(BROWN_INK);
-			g.drawString(count, countRight - countW, baseline);
-		}
-
-		g.setColor(ROW_LINE);
-		g.drawLine(8, y + ROW - 1, w - 8, y + ROW - 1);
-	}
-
-	/** Shortens a name with "..." when it doesn't fit. */
-	private static String fit(String text, FontMetrics fm, int width)
-	{
-		if (fm.stringWidth(text) <= width)
-		{
-			return text;
-		}
-
-		String dots = "...";
-
-		for (int n = text.length() - 1; n > 0; n--)
-		{
-			String s = text.substring(0, n) + dots;
-
-			if (fm.stringWidth(s) <= width)
-			{
-				return s;
-			}
-		}
-
-		return dots;
 	}
 
 	private static Color scale(Color c, float f)

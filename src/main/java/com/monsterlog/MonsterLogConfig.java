@@ -173,7 +173,7 @@ public interface MonsterLogConfig extends Config
 	@ConfigItem(
 		keyName = "hideCards",
 		name = "Hide card collection",
-		description = "Hides the Card collection button, the card book and other card info. You still earn cards and points, and they stay saved.",
+		description = "Hides the Cards button, the card book and other card info. You still earn cards and points, and they stay saved.",
 		position = 1,
 		section = tradingCardsSection
 	)
@@ -186,7 +186,8 @@ public interface MonsterLogConfig extends Config
 		keyName = "downloadCardArt",
 		name = "Download card pictures",
 		description = "When on, a card's monster picture is downloaded once from the OSRS Wiki (oldschool.runescape.wiki) "
-			+ "and saved on your computer. The wiki's server can see your IP address. No account, character or game data is sent. "
+			+ "and saved on your computer. The same picture shows in Death's Monster Log once you have logged that monster. "
+			+ "The wiki's server can see your IP address. No account, character or game data is sent. "
 			+ "When off, cards show a plain placeholder instead of a picture.",
 		position = 2,
 		section = tradingCardsSection
@@ -223,6 +224,81 @@ public interface MonsterLogConfig extends Config
 		section = postcardsSection
 	)
 	default boolean hidePostcards()
+	{
+		return false;
+	}
+
+	@ConfigSection(
+		name = "Deaths",
+		description = "How many times you've died, and what killed you",
+		position = 6
+	)
+	String deathsSection = "deaths";
+
+	@ConfigItem(
+		keyName = "showDeaths",
+		name = "Show deaths",
+		description = "Shows your deaths, and what killed you, in the side panel, the Overview and Death's Monster Log. "
+			+ "Deaths are still counted while this is off.",
+		position = 1,
+		section = deathsSection
+	)
+	default boolean showDeaths()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "skipBookOpening",
+		name = "Skip book opening",
+		description = "Set by the Skip book opening box in Death's Monster Log.",
+		hidden = true
+	)
+	default boolean skipBookOpening()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = "skipCardOpening",
+		name = "Skip binder opening",
+		description = "Set by the Skip book opening box in Death's Card Collection.",
+		hidden = true
+	)
+	default boolean skipCardOpening()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = "boxKills",
+		name = "Show kills in boxes",
+		description = "Set by the Show in boxes tick boxes in Death's Monster Log.",
+		hidden = true
+	)
+	default boolean boxKills()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "boxLoot",
+		name = "Show loot in boxes",
+		description = "Set by the Show in boxes tick boxes in Death's Monster Log.",
+		hidden = true
+	)
+	default boolean boxLoot()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "boxDeaths",
+		name = "Show deaths in boxes",
+		description = "Set by the Show in boxes tick boxes in Death's Monster Log.",
+		hidden = true
+	)
+	default boolean boxDeaths()
 	{
 		return false;
 	}

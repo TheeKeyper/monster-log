@@ -1,6 +1,7 @@
 package com.monsterlog;
 
 import java.awt.Color;
+import java.awt.Font;
 import java.awt.Cursor;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -10,21 +11,26 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
 /**
- * Your cards laid out like a card book: three cards across and three down on each page, two pages
- * side by side (one page on a small window). Slots without a card show the card back. The pages turn
- * with a quick flip. The book only has the pages its cards need, so it grows with the collection.
+ * The cards laid out like a card book: three cards across and three down on each page, two pages side by side
+ * (one page on a very small window). Cards you own are in full colour; cards you don't have yet sit in their slots
+ * greyed out, as a preview. Slots after the last card show the card back. The pages turn with a quick flip.
+ * The book only has the pages its cards need.
  */
 final class CardBookPanel extends JPanel
 {
 	interface Listener
 	{
-		void cardClicked(String name);
+		/** A card was clicked. owned says whether the player has it, or it is a greyed preview. */
+		void cardClicked(String name, boolean owned);
 
 		void pageChanged();
 	}
@@ -37,7 +43,7 @@ final class CardBookPanel extends JPanel
 	private static final int GAP = 8;
 	private static final int COVER = 22;
 	private static final int SPINE = 24;
-	private static final double TWO_PAGE_MIN_SCALE = 0.8;
+	private static final double TWO_PAGE_MIN_SCALE = 0.5;
 	private static final double MAX_SCALE = 1.15;
 	private static final int FLIP_MILLIS = 420;
 
@@ -48,19 +54,22 @@ final class CardBookPanel extends JPanel
 	private final Listener listener;
 
 	private List<String> cards = Collections.emptyList();
+	private Set<String> owned = Collections.emptySet();
+	private String emptyText = "";
 	private int totalSlots = 2 * PER_PAGE;
 	private String selected;
 	private int firstSlot = 0;
 	private boolean lastTwoPages = true;
-	private static final int SWING_MILLIS = 1500;
 
-	// The binder starts shut and swings open. closed is where it is heading, openAmount is how far open it is now (0 to 1).
-	private boolean closed = true;
-	private double openAmount;
-	private Timer swingTimer;
-	private long swingLast;
-	private BufferedImage openImage;
-	private BufferedImage frontImage;
+	// Greyed previews already drawn, so they aren't turned grey again on every paint. Only the last few are kept.
+	private final Map<String, Object[]> greyed = new LinkedHashMap<String, Object[]>(64, 0.75f, true)
+	{
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Object[]> eldest)
+		{
+			return size() > 4 * PER_PAGE;
+		}
+	};
 
 	// Page-turn animation state.
 	private Timer timer;
@@ -104,19 +113,7 @@ final class CardBookPanel extends JPanel
 			@Override
 			public void mouseClicked(MouseEvent e)
 			{
-				if (swinging())
-				{
-					return;
-				}
-
-				if (closed)
-				{
-					// Clicking the closed book opens it.
-					setClosed(false);
-					return;
-				}
-
-				if (animating)
+				if (animating || !SwingUtilities.isLeftMouseButton(e))
 				{
 					return;
 				}
@@ -125,7 +122,7 @@ final class CardBookPanel extends JPanel
 
 				if (name != null)
 				{
-					listener.cardClicked(name);
+					listener.cardClicked(name, owned.contains(name));
 				}
 			}
 		});
@@ -135,10 +132,13 @@ final class CardBookPanel extends JPanel
 			@Override
 			public void mouseMoved(MouseEvent e)
 			{
-				setCursor((closed && !swinging()) || (!animating && cardAt(e.getPoint()) != null)
+				setCursor(!animating && cardAt(e.getPoint()) != null
 					? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
 			}
 		});
+
+		// Turns on the hover text: the card's full name (see getToolTipText).
+		setToolTipText("");
 
 		addMouseWheelListener(e ->
 		{
@@ -153,12 +153,25 @@ final class CardBookPanel extends JPanel
 		});
 	}
 
+	/** Hovering a card shows its full name, since the name on the card is small. Nothing between cards or while a page turns. */
+	@Override
+	public String getToolTipText(MouseEvent e)
+	{
+		return animating ? null : cardAt(e.getPoint());
+	}
+
 	// ---- What the book shows ----
 
-	/** Sets the cards to show (already sorted). Pages are added two at a time, so both sides of the open book are always there. */
-	void setCards(List<String> sortedCards)
+	/**
+	 * Sets the cards to show (already sorted) and which of them the player owns; the rest are greyed previews.
+	 * emptyText shows on the first page when there are no cards. Pages are added two at a time, so both sides of
+	 * the open book are always there.
+	 */
+	void setCards(List<String> sortedCards, Set<String> ownedCards, String emptyText)
 	{
 		cards = sortedCards;
+		owned = ownedCards;
+		this.emptyText = emptyText;
 		int spread = 2 * PER_PAGE;
 		totalSlots = (Math.max(1, cards.size()) + spread - 1) / spread * spread;
 		firstSlot = aligned(firstSlot);
@@ -173,7 +186,7 @@ final class CardBookPanel extends JPanel
 		repaint();
 	}
 
-	/** Back to the first page without a flip (used when the sort order changes). */
+	/** Back to the first page without a flip (used when the sort order, tab or letter changes). */
 	void showFirstPage()
 	{
 		stopAnimation();
@@ -245,96 +258,9 @@ final class CardBookPanel extends JPanel
 		moveTo(firstSlot + slotsShown());
 	}
 
-	void first()
-	{
-		moveTo(0);
-	}
-
-	void last()
-	{
-		moveTo(totalSlots);
-	}
-
-	/** Turns to the spread that holds this page number (from 1). */
-	void goToPage(int page)
-	{
-		moveTo((Math.max(1, Math.min(pageCount(), page)) - 1) * PER_PAGE);
-	}
-
-	boolean isClosed()
-	{
-		return closed;
-	}
-
-	/** True while the binder is opening or closing. */
-	boolean swinging()
-	{
-		return swingTimer != null;
-	}
-
-	/** True when the binder is fully open and the pages can be used. */
-	boolean isSettledOpen()
-	{
-		return !closed && openAmount >= 1 && swingTimer == null;
-	}
-
-	/** Shuts the binder so the card back shows on the front cover, or opens it again. */
-	void setClosed(boolean shut)
-	{
-		if (closed == shut)
-		{
-			return;
-		}
-
-		stopAnimation();
-		closed = shut;
-		setToolTipText(null);
-		openImage = null;
-		swingLast = System.currentTimeMillis();
-
-		if (swingTimer != null)
-		{
-			swingTimer.stop();
-		}
-
-		if (!isShowing())
-		{
-			openAmount = closed ? 0 : 1;
-			swingTimer = null;
-			repaint();
-			listener.pageChanged();
-			return;
-		}
-
-		swingTimer = new Timer(16, e ->
-		{
-			long now = System.currentTimeMillis();
-			double step = (now - swingLast) / (double) SWING_MILLIS;
-			swingLast = now;
-			openAmount = closed ? Math.max(0, openAmount - step) : Math.min(1, openAmount + step);
-			boolean done = closed ? openAmount <= 0 : openAmount >= 1;
-
-			if (done)
-			{
-				swingTimer.stop();
-				swingTimer = null;
-				openImage = null;
-				frontImage = null;
-				setToolTipText(closed ? "Click to open the binder" : null);
-				setCursor(closed ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
-				listener.pageChanged();
-			}
-
-			repaint();
-		});
-		swingTimer.start();
-		repaint();
-		listener.pageChanged();
-	}
-
 	private void moveTo(int slot)
 	{
-		if (animating || !isSettledOpen())
+		if (animating)
 		{
 			return;
 		}
@@ -401,16 +327,22 @@ final class CardBookPanel extends JPanel
 
 	private Layout bookLayout()
 	{
+		return layoutFor(getWidth(), getHeight(), false);
+	}
+
+	/** Where everything goes for a book in a width x height space. twoPages forces two pages whatever the size. */
+	private static Layout layoutFor(int width, int height, boolean twoPages)
+	{
 		double pageUnitsW = COLS * CardTile.WIDTH + (COLS + 1) * GAP;
 		double unitsH = ROWS * CardTile.HEIGHT + (ROWS + 1) * GAP + 2 * COVER;
-		double w = Math.max(1, getWidth());
-		double h = Math.max(1, getHeight());
+		double w = Math.max(1, width);
+		double h = Math.max(1, height);
 		double twoScale = Math.min(w / (2 * pageUnitsW + SPINE + 2 * COVER), h / unitsH);
 		double oneScale = Math.min(w / (pageUnitsW + 2 * COVER), h / unitsH);
 
 		Layout l = new Layout();
-		l.twoPages = twoScale >= TWO_PAGE_MIN_SCALE;
-		l.scale = Math.max(0.2, Math.min(MAX_SCALE, l.twoPages ? twoScale : oneScale));
+		l.twoPages = twoPages || twoScale >= TWO_PAGE_MIN_SCALE;
+		l.scale = Math.max(twoPages ? 0.05 : 0.2, Math.min(MAX_SCALE, l.twoPages ? twoScale : oneScale));
 		l.gap = Math.max(3, (int) Math.round(GAP * l.scale));
 		l.tileW = (int) Math.round(CardTile.WIDTH * l.scale);
 		l.tileH = (int) Math.round(CardTile.HEIGHT * l.scale);
@@ -420,8 +352,8 @@ final class CardBookPanel extends JPanel
 		l.spine = l.twoPages ? Math.max(8, (int) Math.round(SPINE * l.scale)) : 0;
 		l.bookW = (l.twoPages ? 2 * l.pageW + l.spine : l.pageW) + 2 * l.cover;
 		l.bookH = l.pageH + 2 * l.cover;
-		l.bookX = (getWidth() - l.bookW) / 2;
-		l.bookY = (getHeight() - l.bookH) / 2;
+		l.bookX = (width - l.bookW) / 2;
+		l.bookY = (height - l.bookH) / 2;
 		l.leftX = l.bookX + l.cover;
 		l.rightX = l.leftX + l.pageW + l.spine;
 		l.pageY = l.bookY + l.cover;
@@ -430,11 +362,6 @@ final class CardBookPanel extends JPanel
 
 	private String cardAt(Point p)
 	{
-		if (!isSettledOpen())
-		{
-			return null;
-		}
-
 		Layout l = bookLayout();
 
 		for (int page = 0; page < (l.twoPages ? 2 : 1); page++)
@@ -481,21 +408,6 @@ final class CardBookPanel extends JPanel
 			SwingUtilities.invokeLater(listener::pageChanged);
 		}
 
-		if (closed && openAmount <= 0)
-		{
-			java.awt.Rectangle r = closedRect(l);
-			paintClosedBook(g, r.x, r.y, r.width, r.height);
-			g.dispose();
-			return;
-		}
-
-		if (openAmount < 1)
-		{
-			paintSwing(g, l);
-			g.dispose();
-			return;
-		}
-
 		paintCover(g, l);
 
 		if (!animating)
@@ -515,140 +427,63 @@ final class CardBookPanel extends JPanel
 		g.dispose();
 	}
 
-	/** The binder shut, seen from the front, with the card back on the cover. */
-	private java.awt.Rectangle closedRect(Layout l)
-	{
-		if (l.twoPages)
-		{
-			// Half as wide as the open book, so it lines up with the right-hand page when it swings open.
-			int w = l.bookW / 2;
-			return new java.awt.Rectangle((getWidth() - w) / 2, l.bookY, w, l.bookH);
-		}
-
-		double bh = Math.min(getHeight() - 8, (getWidth() - 8) / 0.72);
-		int w = (int) Math.round(bh * 0.72);
-		int h = (int) Math.round(bh);
-		return new java.awt.Rectangle((getWidth() - w) / 2, (getHeight() - h) / 2, w, h);
-	}
-
-	/** The binder part way between shut and open: the front cover swings about the spine. */
-	private void paintSwing(Graphics2D g, Layout l)
-	{
-		double e = openAmount * openAmount * (3 - 2 * openAmount);
-		java.awt.Rectangle cr = closedRect(l);
-
-		// Smooth scaling while the cover narrows, so the squares and picture don't shimmer from frame to frame.
-		g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-
-		if (openImage == null || openImage.getWidth() != getWidth() || openImage.getHeight() != getHeight())
-		{
-			openImage = new BufferedImage(Math.max(1, getWidth()), Math.max(1, getHeight()), BufferedImage.TYPE_INT_ARGB);
-			Graphics2D og = openImage.createGraphics();
-			og.setFont(getFont());
-			hints(og);
-			paintCover(og, l);
-			paintPage(og, firstSlot, l.leftX, l.pageY, l, true);
-
-			if (l.twoPages)
-			{
-				paintPage(og, firstSlot + PER_PAGE, l.rightX, l.pageY, l, false);
-			}
-
-			og.dispose();
-		}
-
-		if (!l.twoPages)
-		{
-			// Too narrow for the swing: fade between the shut and open book.
-			java.awt.Composite old = g.getComposite();
-			g.setComposite(java.awt.AlphaComposite.SrcOver.derive((float) (1 - e)));
-			paintClosedBook(g, cr.x, cr.y, cr.width, cr.height);
-			g.setComposite(java.awt.AlphaComposite.SrcOver.derive((float) e));
-			g.drawImage(openImage, 0, 0, null);
-			g.setComposite(old);
-			return;
-		}
-
-		int cx = getWidth() / 2;
-		int by = l.bookY;
-		int bh = l.bookH;
-		int cw = cr.width;
-		int spineX = (int) Math.round(cr.x + (cx - cr.x) * e);
-
-		// The right-hand page, which the cover uncovers.
-		g.drawImage(openImage, spineX, by, spineX + cw, by + bh, cx, by, cx + cw, by + bh, null);
-
-		double c = Math.cos(e * Math.PI);
-
-		if (c > 0)
-		{
-			// The outside of the cover, getting narrower as it swings up.
-			if (frontImage == null || frontImage.getWidth() != cw || frontImage.getHeight() != bh)
-			{
-				frontImage = new BufferedImage(Math.max(1, cw), Math.max(1, bh), BufferedImage.TYPE_INT_ARGB);
-				Graphics2D fg = frontImage.createGraphics();
-				fg.setFont(getFont());
-				hints(fg);
-				paintClosedBook(fg, 0, 0, cw, bh);
-				fg.dispose();
-			}
-
-			int fw = (int) Math.round(cw * c);
-
-			if (fw > 0)
-			{
-				// Scale the cover, then darken only the cover itself (not the empty corners around it).
-				BufferedImage scaled = new BufferedImage(fw, bh, BufferedImage.TYPE_INT_ARGB);
-				Graphics2D sg = scaled.createGraphics();
-				sg.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-				sg.drawImage(frontImage, 0, 0, fw, bh, null);
-				sg.setComposite(java.awt.AlphaComposite.SrcAtop);
-				sg.setColor(new Color(0, 0, 0, (int) (130 * (1 - c))));
-				sg.fillRect(0, 0, fw, bh);
-				sg.dispose();
-				g.drawImage(scaled, spineX, by, null);
-			}
-		}
-		else
-		{
-			// The inside of the cover, getting wider as it lands on the left.
-			int fw = (int) Math.round(cw * -c);
-
-			if (fw > 0)
-			{
-				g.drawImage(openImage, spineX - fw, by, spineX, by + bh, cx - cw, by, cx, by + bh, null);
-				g.setColor(new Color(0, 0, 0, (int) (130 * (1 + c))));
-				g.fillRect(spineX - fw, by, fw, bh);
-			}
-		}
-	}
-
 	/**
 	 * The binder shut, drawn like the Monster Log book: soft purple squares, a grey spine and corners, page edges and
 	 * a little of the back cover, with a gold plate saying "Death's Card Collection", a red "Property of Death" stamp
-	 * and a note taped on asking for the binder back.
+	 * and a note taped on asking for the binder back. Used for the window's opening.
 	 */
-	private void paintClosedBook(Graphics2D g, int x, int y, int fullW, int fullH)
+	static void paintShutBinder(Graphics2D g, Font baseFont, int fullW, int fullH)
 	{
 		Graphics2D cg = (Graphics2D) g.create();
-		cg.translate(x, y);
-		cg.setFont(getFont());
+		cg.setFont(baseFont);
 		hints(cg);
 		int[] front = MonsterLogBook.paintClosedShell(cg, fullW, fullH);
 		int spineW = front[0];
 		int cw = front[1];
 		int ch = front[2];
-		int plateBottom = MonsterLogBook.paintPlate(cg, getFont(), "Death's Card Collection", spineW, cw, ch);
+		int plateBottom = MonsterLogBook.paintPlate(cg, baseFont, "Death's Card Collection", spineW, cw, ch);
 
 		// "Property of Death" stamped in dark, faded red across the middle of the cover, and a note taped on below asking for
 		// the binder back: the address is in slanted writing and the note's stain is on its right.
-		MonsterLogBook.paintStamp(cg, getFont().deriveFont(java.awt.Font.BOLD, 32f), "PROPERTY OF DEATH",
+		MonsterLogBook.paintStamp(cg, baseFont.deriveFont(java.awt.Font.BOLD, 32f), "PROPERTY OF DEATH",
 			spineW + (cw - spineW) / 2.0, (plateBottom + ch * 0.55) / 2.0, new Color(150, 18, 18), -8, 0.62f);
-		MonsterLogBook.paintNote(cg, getFont(), spineW, cw, ch, 0.73, null,
+		MonsterLogBook.paintNote(cg, baseFont, spineW, cw, ch, 0.73, null,
 			new String[] {"If found, please return to:", "Death's Domain", "Edgeville", "Kingdom of Misthalin", "Gielinor"},
 			1, null, true, false);
-		MonsterLogBook.paintOpenHint(cg, getFont(), spineW, cw, ch);
 		cg.dispose();
+	}
+
+	/**
+	 * The binder open at 0,0, w by h, with two pages of card sleeves holding card backs. Used for the window's opening.
+	 * Returns where it splits into two halves: the middle of the fold.
+	 */
+	static int paintOpenBinder(Graphics2D g, int w, int h)
+	{
+		Layout l = layoutFor(w, h, true);
+		hints(g);
+		paintCover(g, l);
+
+		for (int page = 0; page < 2; page++)
+		{
+			int x = page == 0 ? l.leftX : l.rightX;
+			paintPaperPage(g, x, l.pageY, l, page == 0);
+
+			for (int r = 0; r < ROWS; r++)
+			{
+				for (int c = 0; c < COLS; c++)
+				{
+					int tx = x + l.gap + c * (l.tileW + l.gap);
+					int ty = l.pageY + l.gap + r * (l.tileH + l.gap);
+					paintSleeve(g, tx, ty, l);
+					Graphics2D t = (Graphics2D) g.create();
+					t.translate(tx, ty);
+					CardTile.paintSoftBack(t, l.tileW, l.tileH);
+					t.dispose();
+				}
+			}
+		}
+
+		return l.leftX + l.pageW + l.spine / 2;
 	}
 
 	private static void hints(Graphics2D g)
@@ -662,7 +497,7 @@ final class CardBookPanel extends JPanel
 	 * The open binder's cover, like the Monster Log book: soft purple squares, grey corners, the spine binding
 	 * showing only at the top and bottom, the fold between the pages, and tan page edges under each page.
 	 */
-	private void paintCover(Graphics2D g, Layout l)
+	private static void paintCover(Graphics2D g, Layout l)
 	{
 		MonsterLogBook.paintSquares(g, l.bookX, l.bookY, l.bookW, l.bookH);
 		g.setColor(COVER_EDGE);
@@ -695,8 +530,8 @@ final class CardBookPanel extends JPanel
 		MonsterLogBook.corner(g, new int[] {x1, x1, x1 - corner}, new int[] {y1, y1 - corner, y1});
 	}
 
-	/** A parchment page with nine card sleeves. leftSide says which edge is next to the spine. */
-	private void paintPage(Graphics2D g, int startSlot, int x, int y, Layout l, boolean leftSide)
+	/** The parchment of one page. leftSide says which edge is next to the spine. */
+	private static void paintPaperPage(Graphics2D g, int x, int y, Layout l, boolean leftSide)
 	{
 		Graphics2D pg = (Graphics2D) g.create(x, y, l.pageW, l.pageH);
 		MonsterLogBook.paintPaper(pg, l.pageW, l.pageH, leftSide && l.twoPages);
@@ -704,6 +539,22 @@ final class CardBookPanel extends JPanel
 		pg.setStroke(new java.awt.BasicStroke(1f));
 		pg.drawRect(0, 0, l.pageW - 1, l.pageH - 1);
 		pg.dispose();
+	}
+
+	/** The clear sleeve a card sits in. */
+	private static void paintSleeve(Graphics2D g, int tx, int ty, Layout l)
+	{
+		g.setColor(SLEEVE);
+		g.fillRoundRect(tx - 2, ty - 2, l.tileW + 4, l.tileH + 4, 10, 10);
+		g.setColor(MonsterLogBook.PAGE_DARK);
+		g.setStroke(new java.awt.BasicStroke(1f));
+		g.drawRoundRect(tx - 2, ty - 2, l.tileW + 3, l.tileH + 3, 10, 10);
+	}
+
+	/** A parchment page with nine card sleeves. leftSide says which edge is next to the spine. */
+	private void paintPage(Graphics2D g, int startSlot, int x, int y, Layout l, boolean leftSide)
+	{
+		paintPaperPage(g, x, y, l, leftSide);
 
 		for (int r = 0; r < ROWS; r++)
 		{
@@ -712,12 +563,7 @@ final class CardBookPanel extends JPanel
 				int slot = startSlot + r * COLS + c;
 				int tx = x + l.gap + c * (l.tileW + l.gap);
 				int ty = y + l.gap + r * (l.tileH + l.gap);
-
-				g.setColor(SLEEVE);
-				g.fillRoundRect(tx - 2, ty - 2, l.tileW + 4, l.tileH + 4, 10, 10);
-				g.setColor(MonsterLogBook.PAGE_DARK);
-				g.setStroke(new java.awt.BasicStroke(1f));
-				g.drawRoundRect(tx - 2, ty - 2, l.tileW + 3, l.tileH + 3, 10, 10);
+				paintSleeve(g, tx, ty, l);
 
 				if (slot >= totalSlots)
 				{
@@ -731,8 +577,18 @@ final class CardBookPanel extends JPanel
 				{
 					String name = cards.get(slot);
 					BufferedImage picture = plugin.cardPicture(name, this::repaint);
-					CardTile.paintCard(t, l.tileW, l.tileH, name, plugin.cardKills(name), picture,
-						plugin.cardInfo(name), name.equals(selected), plugin.cardGrade(name));
+
+					if (owned.contains(name))
+					{
+						CardTile.paintCard(t, l.tileW, l.tileH, name, plugin.cardKills(name), picture,
+							plugin.cardInfo(name), name.equals(selected), plugin.cardGrade(name));
+					}
+					else
+					{
+						// A card not collected yet: its preview, washed out in grey.
+						t.drawImage(greyCard(name, picture, l.tileW, l.tileH), 0, 0, null);
+					}
+
 					paintSelectionMarks(t, l, name);
 				}
 				else
@@ -744,6 +600,45 @@ final class CardBookPanel extends JPanel
 				t.dispose();
 			}
 		}
+
+		if (cards.isEmpty() && startSlot == 0 && !emptyText.isEmpty())
+		{
+			// Nothing to show (for example no graded cards yet): say so on the first page.
+			Graphics2D t = (Graphics2D) g.create();
+			t.setFont(getFont().deriveFont(Font.BOLD, (float) Math.max(14, 20 * l.scale)));
+			java.awt.FontMetrics fm = t.getFontMetrics();
+			int tw = fm.stringWidth(emptyText);
+			int th = fm.getHeight();
+			int bx = x + (l.pageW - tw) / 2 - 12;
+			int by = y + (l.pageH - th) / 2 - 6;
+			t.setColor(new Color(40, 30, 20, 210));
+			t.fillRoundRect(bx, by, tw + 24, th + 12, 12, 12);
+			t.setColor(MonsterLogBook.PAPER);
+			t.drawString(emptyText, bx + 12, by + 6 + fm.getAscent());
+			t.dispose();
+		}
+	}
+
+	/** A card the player doesn't own yet, drawn and turned grey. Kept for a while so it isn't redone on every paint. */
+	private BufferedImage greyCard(String name, BufferedImage picture, int w, int h)
+	{
+		CardArt.Info info = plugin.cardInfo(name);
+		Object[] cached = greyed.get(name);
+
+		if (cached != null && cached[0] == picture && cached[1] == info && (int) cached[2] == w * 10000 + h)
+		{
+			return (BufferedImage) cached[3];
+		}
+
+		BufferedImage grey = new BufferedImage(Math.max(1, w), Math.max(1, h), BufferedImage.TYPE_INT_ARGB);
+		Graphics2D gg = grey.createGraphics();
+		hints(gg);
+		gg.setFont(getFont());
+		CardTile.paintCard(gg, w, h, name, plugin.cardKills(name), picture, info, false);
+		gg.dispose();
+		CardTile.toGrey(grey);
+		greyed.put(name, new Object[]{picture, info, w * 10000 + h, grey});
+		return grey;
 	}
 
 	private BufferedImage pageImage(int startSlot, Layout l, boolean leftSide)

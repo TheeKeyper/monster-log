@@ -36,13 +36,14 @@ public class MonsterLogStorage
 	private static final String KEY_CUSTOM = "custom";
 	private static final String KEY_DONE_AT = "doneAt";
 	private static final String KEY_LOOT = "loot";
-	private static final String KEY_RANK = "rank";
 	private static final String KEY_POINTED = "pointed";
 	private static final String KEY_CARDS = "cards";
 	private static final String KEY_GRADED = "gradedCards";
 	private static final String KEY_FREE_GRADES = "freeGrades";
 	private static final String KEY_STARTER_GIVEN = "starterCardsGiven";
 	private static final String KEY_JARS = "implingJars";
+	private static final String KEY_DEATHS = "deaths";
+	private static final String KEY_UNKNOWN_DEATHS = "unknownDeaths";
 	// When the log was last saved, to compare with the safety copy on disk.
 	private static final String KEY_SAVED_AT = "savedAt";
 	// Which of Death's postcards have been read. Shared by every account, since it's the player who reads them.
@@ -177,21 +178,6 @@ public class MonsterLogStorage
 			}
 		}
 
-		// The hidden progress level. A missing or unreadable value just means the starting level.
-		String rankText = get(KEY_RANK);
-
-		if (rankText != null)
-		{
-			try
-			{
-				data.rank = Rank.clamp(Integer.parseInt(rankText.trim()));
-			}
-			catch (NumberFormatException e)
-			{
-				stash(KEY_RANK, rankText);
-			}
-		}
-
 		// Impling jars the player caught and hasn't looted yet.
 		String jarsJson = get(KEY_JARS);
 
@@ -216,6 +202,48 @@ public class MonsterLogStorage
 			{
 				damaged = true;
 				stash(KEY_JARS, jarsJson);
+			}
+		}
+
+		// How many times each monster has killed the player, and the deaths that weren't put on a monster.
+		String deathsJson = get(KEY_DEATHS);
+
+		if (deathsJson != null)
+		{
+			try
+			{
+				Map<String, Integer> loaded = gson.fromJson(deathsJson, KILLS_TYPE);
+
+				if (loaded != null)
+				{
+					for (Map.Entry<String, Integer> entry : loaded.entrySet())
+					{
+						if (entry.getValue() != null && entry.getValue() > 0)
+						{
+							data.deaths.put(entry.getKey(), entry.getValue());
+						}
+					}
+				}
+			}
+			catch (JsonParseException e)
+			{
+				damaged = true;
+				stash(KEY_DEATHS, deathsJson);
+			}
+		}
+
+		String unknownDeathsText = get(KEY_UNKNOWN_DEATHS);
+
+		if (unknownDeathsText != null)
+		{
+			try
+			{
+				data.unknownDeaths = Math.max(0, Integer.parseInt(unknownDeathsText.trim()));
+			}
+			catch (NumberFormatException e)
+			{
+				damaged = true;
+				stash(KEY_UNKNOWN_DEATHS, unknownDeathsText);
 			}
 		}
 
@@ -310,13 +338,14 @@ public class MonsterLogStorage
 		set(KEY_KILLS, gson.toJson(data.kills));
 		set(KEY_DONE_AT, gson.toJson(data.doneAt));
 		set(KEY_LOOT, gson.toJson(data.loot));
-		set(KEY_RANK, String.valueOf(Rank.clamp(data.rank)));
 		set(KEY_POINTED, gson.toJson(data.pointed));
 		set(KEY_CARDS, gson.toJson(data.cards));
 		set(KEY_GRADED, gson.toJson(data.graded));
 		set(KEY_FREE_GRADES, gson.toJson(freeGradesOf(data)));
 		set(KEY_STARTER_GIVEN, String.valueOf(data.starterGiven));
 		set(KEY_JARS, gson.toJson(data.jars));
+		set(KEY_DEATHS, gson.toJson(data.deaths));
+		set(KEY_UNKNOWN_DEATHS, String.valueOf(Math.max(0, data.unknownDeaths)));
 		set(KEY_HIDDEN, gson.toJson(data.hidden));
 		set(KEY_CUSTOM, gson.toJson(data.custom));
 
@@ -434,9 +463,6 @@ public class MonsterLogStorage
 			}
 		}
 
-		// The hidden progress level is never lost: the higher one wins.
-		into.rank = Rank.clamp(Math.max(into.rank, from.rank));
-
 		// Card points and cards are never lost either: everything from both is kept.
 		if (from.pointed != null)
 		{
@@ -489,6 +515,20 @@ public class MonsterLogStorage
 				}
 			}
 		}
+
+		// Deaths are kept like kills: the higher count wins.
+		if (from.deaths != null)
+		{
+			for (Map.Entry<String, Integer> entry : from.deaths.entrySet())
+			{
+				if (entry.getValue() != null && entry.getValue() > 0)
+				{
+					into.deaths.merge(entry.getKey(), entry.getValue(), Math::max);
+				}
+			}
+		}
+
+		into.unknownDeaths = Math.max(into.unknownDeaths, from.unknownDeaths);
 
 		// Loot totals only grow, so the higher one wins.
 		if (from.loot != null)

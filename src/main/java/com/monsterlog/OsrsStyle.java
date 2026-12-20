@@ -59,6 +59,8 @@ final class OsrsStyle
 	static final Color WHITE = Color.WHITE;
 	static final Color TEXT = new Color(200, 190, 170);
 	static final Color TEXT_OFF = new Color(130, 110, 80);
+	// A button's own text color (a Color as a client property); orange when it has none.
+	static final String TEXT_COLOR = "monsterlog.textColor";
 	static final Color RED = new Color(240, 100, 100);
 
 	/** What kind of pop-up this is. It only changes the color of its heading. */
@@ -268,7 +270,8 @@ final class OsrsStyle
 			g.setFont(b.getFont());
 			g.setColor(Color.BLACK);
 			g.drawString(text, x + 1, y + 1);
-			g.setColor(c.isEnabled() ? ORANGE : TEXT_OFF);
+			Object own = c.getClientProperty(TEXT_COLOR);
+			g.setColor(!c.isEnabled() ? TEXT_OFF : own instanceof Color ? (Color) own : ORANGE);
 			g.drawString(text, x, y);
 		}
 	}

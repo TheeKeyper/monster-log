@@ -19,6 +19,7 @@ are priced when the loot drops (with the High Alchemy value if there is no Grand
 **click to switch** above the side panel list to show loot values instead of kill counts.
 * Catching an impling (in a jar or with bare hands) counts as a kill of that impling. The loot from a jar only counts if you
 caught the impling yourself (see What counts as a kill).
+* Counts how many times you die and works out which monster killed you (see Deaths).
 * Draws a thin colored circle on the ground under monsters/NPCs you haven't green logged yet, so you can spot new ones in game. Green logged monsters show nothing.
 * Gives you the card of every new monster/NPC you log, and points to have your cards graded (see Card collection).
 * Brings you postcards from Death with lore, updates and news about the Monster Log.
@@ -33,9 +34,9 @@ caught the impling yourself (see What counts as a kill).
 
 * **Overview:** click the book logo or the title at the top of the panel to open
 a window with your progress, how many monsters are done and to do, your
-total kills, the points and cards you have earned, how many of your
+total kills, your deaths, the points and cards you have earned, how many of your
 cards are graded, your total loot value, and your top 10 monsters, sorted
-by Most kills or Most loot.
+by Most kills, Most loot or Most deaths, or the 10 you logged most recently (Most recent).
 
 ![The Overview window](docs/overview.png)
 
@@ -43,23 +44,26 @@ by Most kills or Most loot.
 choose a sort: A to Z (in letter groups), Most, Least or Recent.
 * **Right-click an entry:** Mark as done (or Reset kills), Open wiki page, View
 card (a preview of that monster's card, even if you don't own it),
-Edit kill count..., Edit loot value... (for green monsters, and any monster that already has loot; you can type amounts like 500k or 1.2m), or Remove from list. Mark as done always asks first, since the card and point it gives are yours for good. Reset kills also clears that monster's loot total.
-* **Death's Monster Log:** the big button at the top opens a bigger window with
-your monsters written in a purple book called Death's Monster Log. The book starts shut, with a note from
-Death taped to the cover, and opens by itself after 12 seconds (or click the
-cover, or press **Open log**). Each page lists the monsters/NPCs in the log, in alphabetical order by default. Each letter starts on a new page with its letter at the top, count and progress bar, and letter tabs down the page edges show which letters are behind
-you and which are still to come. Turn pages with **First page**, **Back**,
-**Next** and **Last page** under the book, the arrows at the page corners, by
-clicking a page's outer edge, with the mouse wheel or the left and right arrow
-keys. Click a letter or a tab to flip to it, or type a page number or a letter
-and press **Go**. Going back from the first pages, or **Close log**, shuts the
-book. The window has the same search, filter, sort, right-click menu, Refresh
-list and Add monster as the panel, and its own Quick Guide and Tips. Empty
-pages show a faded picture of Death, and the pages carry the odd old bloodstain.
+Edit kill count..., Edit loot value... (for green monsters, and any monster that already has loot; you can type amounts like 500k or 1.2m), Edit death count..., or Remove from list. Mark as done always asks first, since the card and point it gives are yours for good. Reset kills also clears that monster's loot total.
+* **Your progress:** under the title, a bar shows how many monsters/NPCs you have logged, with the percent on the left
+and the count on the right. Under it are your total loot value and your deaths in two boxes (very big loot totals are
+written short, like 10.5M gp; hover for the full amount). Under the Death's Monster Log button, the smaller buttons each
+have an icon over a short name: **Expand all**, **Cards**, **Postcards**, **Refresh**, **Settings** and **More...**
+* **Death's Monster Log:** the big button at the top opens a bigger window in the style of the game's
+collection log. Each time it opens, the purple book with Death's note on the cover swings open and its pages fade into
+the log (2 seconds; click to skip it, or tick **Skip book opening** at the bottom of the window to always skip it). Tabs across the top pick what you see: **A to Z** (everything), **Done**, **To do**, and four ranked lists across all
+letters: **Most kills**, **Most loot**, **Most deaths** (the monsters/NPCs that have killed you the most) and **Most recent**, each
+showing your top 100. Type in the search box at the top right to find a name. The letters
+run down the left as "Monsters: A" to "Monsters: #", under "Monsters: All" at the top, each with how many are done:
+white when none are, yellow when some are and green when all are. Click a letter, or All for every letter at once, to
+see its monsters/NPCs in a grid of boxes, 4 across, under a line with its logged count, kills, loot and deaths; scroll with the mouse wheel or the scroll bar. A logged
+box shows the name in white, a green check and as much of the monster's picture from the OSRS Wiki as fits well (see
+**Download card pictures** under Settings); the rest show a grey name and "0 kills". Right-click a box for the same
+menu as the panel. Use the **Show in boxes** ticks over the grid to pick which numbers each box shows under the name:
+kills, loot value and deaths (kills and loot to start with). Hover a box to see its full name. Along the bottom are the overall progress bar, your total loot value and deaths, Refresh list and
+Add monster.
 
-![Death's Monster Log, closed](docs/log-book-closed.png)
-
-![Death's Monster Log, open on the B pages, with a loot value](docs/log-book-open.png)
+![Death's Monster Log, open on the A to Z tab with monster pictures](docs/log-book-open.png)
 
 * **Postcards from Death:** the **Postcards** button under it opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, the button says how many, like "Postcards (1)", and the unread ones are marked New. Pick a postcard on the left to
 read it, and click the card or press **Turn over** to see the picture on the
@@ -69,15 +73,15 @@ day an update brought it.
 
 ![Postcards from Death](docs/postcards.png)
 
-* **Card collection:** the button next to Postcards opens Death's Card Collection (see
+* **Cards:** the button next to Postcards opens Death's Card Collection (see
 Card collection).
 * **Expand all / Collapse all** (in the panel): one button that opens or closes
 every letter group. It says Collapse all when every group is open, and Expand
 all otherwise.
-* **Refresh list:** checks for new monsters now (see Network use).
+* **Refresh:** checks for new monsters now (see Network use).
 * **Settings:** shows where the plugin's settings are in RuneLite.
-* **More...:** Add monster (adds anything by name, for something that isn't on
-the list), Export log and Import log.
+* **More...:** Overview (the same as clicking the book logo or the title), Add monster (adds anything by name, for
+something that isn't on the list), Export log and Import log.
 
 The panel's hints under the buttons also remind you: every new monster/NPC logged
 gives you its card and 1 point, and 5 points pay to grade a card.
@@ -91,6 +95,21 @@ Catching an impling counts as a kill. Looting an impling jar only adds its loot 
 caught and jars you bought are exactly the same item, so the plugin keeps count: every impling it sees you catch in a jar
 lets the loot of one jar of that kind count. Any more than that were bought. Jars you already had before this was
 added don't count either (you can add their loot yourself with Edit loot value...).
+
+## Deaths
+
+Every time you die, the Monster Log counts it against the monster that killed you. The game doesn't say what killed you,
+so the plugin makes its best guess, in this order:
+
+1. The monster attacking you when the hit that killed you landed.
+2. A monster attacking you when you died: the one you were fighting, if it was fighting back, or else the nearest one
+attacking you (never your pet).
+3. If poison, venom, burn, bleed or disease killed you, the last monster that hit you, if that was in the last 2 minutes.
+
+Anything else counts as Unknown. Your deaths show in red in the side panel, in the Overview and in Death's Monster Log,
+where the Most deaths tab ranks the monsters that have killed you the most. In the Overview, pick **Sort: Most deaths** to see your top 10
+killers, with Unknown in its own spot under them. If a count is wrong, right-click the monster and pick
+**Edit death count...** (for Unknown, right-click it in the Overview).
 
 ## The list only changes when you change it
 
@@ -120,20 +139,23 @@ case and stays yours, you get all 5 points back, and you can grade it again late
 
 ![A graded Gem Mint 10 card](docs/graded-card.png)
 
-* Open **Card collection** in the panel to see **Death's Card Collection**, a card binder
-in the same style as the Monster Log book. It starts shut (stamped "Property of
-Death", with a note asking for it back) and opens by itself after 12 seconds,
-or click the cover, or press **Open log**. Inside are nine cards on each parchment page, three across and three down, with two pages side by side (one page if the window is narrow).
-Empty slots show the back of a card: Death holding the Monster Log. Turn pages
-with **First page**, **Back**, **Next** and **Last page**, the arrow keys or the
-mouse wheel, or type a page number and press Go. The binder has as many pages as your cards need and gets
-two more whenever they are full. There is a card for every monster/NPC on the list, and more are added as the game grows. Click a card
-to enlarge it, and use **Sort by** to order the cards by name, combat level,
-kills, hitpoints or max hit, or to see your graded cards first.
-* The top of the window shows your points, how many of all the cards you have collected, how many are graded, and how many you have of
-each tier.
-
-![Death's Card Collection, closed](docs/card-binder-closed.png)
+* Press **Cards** in the panel to see **Death's Card Collection**, in the same frame as Death's Monster Log.
+Every time it opens, the binder's cover (stamped "Property of Death", with a note asking for it back) swings open first.
+Click to skip it, or tick **Skip book opening** at the bottom to open straight to the cards.
+* Tabs across the top show **All** cards, only the ones you have (**Collected**), the ones you don't have yet (**Not collected**)
+or your **Graded** cards, or one tier at a time, each with its combat levels: **Bronze 0-49**, **Amethyst 50-99**, **Ruby 100-199**,
+**Gold 200-350** and **Rainbow 351+** (hover a tier tab to see how many of that tier you have). The search box at the top right finds a card by name.
+* The letters down the left (Cards: All, Cards: A and so on) show how many of each letter's cards you have: white for
+none, yellow for some and green for all. Pick one to see its cards.
+* In the middle is the card binder: nine cards on each parchment page, three across and three down, with two pages side
+by side (one page if the window is very small). Cards you have are in full color; cards you don't have yet sit in their
+slots greyed out, marked "Not killed yet". There is a card for every monster/NPC on the list, and more are added as the
+game grows. Turn pages with **Back** and **Next**, the arrow keys or the mouse wheel. Hover a card to see its full name.
+Click a card to enlarge it (a card you don't have yet shows as a preview). Use **Sort** to order the cards by name,
+combat level, kills, hitpoints or max hit, or to see your graded cards first.
+* The heading shows how many of the letter's cards you have and how many are graded. Along the bottom are a bar for your
+whole collection, your points (hover them to see how many cards they can grade), your graded cards and **Grade a card**.
+Press **Quick Guide and Tips** at the top left for the rules.
 
 ![Death's Card Collection, open, with a graded card enlarged](docs/card-binder-open.png)
 
@@ -154,7 +176,7 @@ points you spent on draws come back for you to spend on grading. Cards are no lo
 
 ## Settings
 
-The settings are in four sections, with one setting above them:
+The settings are in five sections, with one setting above them:
 
 * **Download updated monster list** (on by default): once a week, checks the OSRS Wiki
 for new monsters and adds them. You can turn it off. See Network use below.
@@ -180,15 +202,20 @@ Lumbridge Swamp) don't get a circle.
 
 **Card collection**
 
-* **Hide card collection** (off by default): hides the Card collection button,
+* **Hide card collection** (off by default): hides the Cards button,
 the card book and other card info. You still earn cards and points, and they stay saved.
-* **Download card pictures** (on by default, and you can turn it off).
+* **Download card pictures** (on by default, and you can turn it off). The same pictures show in Death's Monster Log.
 * **Card grading animation** (on by default): a short animation when you grade a card.
 
 **Postcards from Death**
 
 * **Hide Postcards from Death** (off by default): hides the Postcards button.
 New postcards are still saved for you.
+
+**Deaths**
+
+* **Show deaths** (on by default): shows your deaths in the side panel, the Overview and Death's Monster Log. Deaths are
+still counted while it's off.
 
 ![Monster Log settings in RuneLite](docs/settings.png)
 
@@ -208,11 +235,12 @@ saves them on your computer, so each is downloaded once and only checked
 again after about 60 days, in case the wiki has changed (the saved copy shows
 in the meantime). Turn it off and
 cards use a plain placeholder picture, with the combat level, hitpoints and max hit from the list that comes
-with the plugin (no examine text).
+with the plugin (no examine text). Death's Monster Log uses the same pictures, only for monsters/NPCs you have
+logged, and only for the ones on screen. With the setting off it shows only pictures already saved.
 
 ## Your data
 
-* Each OSRS account has its own log (kills, loot totals, cards and points, monsters you removed,
+* Each OSRS account has its own log (kills, loot totals, deaths, cards and points, monsters you removed,
 monsters you added). It is stored in RuneLite's per-account settings.
 * A few seconds after a change, a safety copy is saved in the plugin's own
 data folder inside your RuneLite folder. If your settings are ever empty,

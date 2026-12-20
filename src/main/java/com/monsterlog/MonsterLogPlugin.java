@@ -21,11 +21,16 @@ import net.runelite.api.Actor;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.Hitsplat;
+import net.runelite.api.HitsplatID;
 import net.runelite.api.Item;
 import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
+import net.runelite.api.Player;
+import net.runelite.api.WorldView;
+import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.HitsplatApplied;
@@ -78,6 +83,9 @@ public class MonsterLogPlugin extends Plugin
 	private MonsterLogConfig config;
 
 	@Inject
+	private ConfigManager configManager;
+
+	@Inject
 	private OverlayManager overlayManager;
 
 	@Inject
@@ -117,8 +125,6 @@ public class MonsterLogPlugin extends Plugin
 
 	// When each monster first turned green (for the "20 most recent" sort).
 	private final Map<String, Long> doneAt = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-	// The highest hidden progress level this account has reached. It is never lost.
-	private int rankReached = 0;
 	// Card points and cards for the current account.
 	private final CardBook cardBook = new CardBook();
 	private CardArt cardArt;
@@ -127,6 +133,9 @@ public class MonsterLogPlugin extends Plugin
 	// How many impling jars the player has caught and not looted yet, by impling. A bought jar looks exactly the same
 	// as a caught one, so this count is what tells whose loot a jar is.
 	private final Map<String, Integer> jars = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	// How many times each monster has killed the player, and the deaths that couldn't be put on a monster.
+	private final Map<String, Integer> deaths = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	private int unknownDeaths;
 	private final Set<String> custom = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 	private final Set<String> hidden = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -135,6 +144,15 @@ public class MonsterLogPlugin extends Plugin
 
 	// NPCs you've hit. Only these count as your kills. Client thread only.
 	private final Set<NPC> damagedByMe = new HashSet<>();
+
+	// What last hurt the player, so a death can be put on the monster that caused it. Client thread only.
+	// The last hit that took hitpoints: when, whether it was poison or the like, and the monster attacking you then.
+	private int lastDamageTick = -1;
+	private boolean lastDamageOverTime;
+	private String lastDamageBy;
+	// The last monster that hit you with a normal hit, and when.
+	private String lastHitBy;
+	private int lastHitByTick = -1;
 
 	// Some monsters never drop loot on the ground, so their kills and loot are worked out from the inventory:
 	// - Harvest a dead sea monster: its loot goes straight into the inventory.
@@ -281,6 +299,10 @@ public class MonsterLogPlugin extends Plugin
 			damagedByMe.add((NPC) event.getActor());
 			log.debug("Monster Log: my hit on {}", ((NPC) event.getActor()).getName());
 		}
+		else if (event.getActor() != null && event.getActor() == client.getLocalPlayer())
+		{
+			noteHitOnMe(event.getHitsplat());
+		}
 	}
 
 	@Subscribe
@@ -311,6 +333,7 @@ public class MonsterLogPlugin extends Plugin
 		if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
 		{
 			damagedByMe.clear();
+			forgetHitsOnMe();
 			pendingAction = null;
 			tileOverlay.clearNpcs();
 			executor.execute(storage::flushBackups);
@@ -321,6 +344,12 @@ public class MonsterLogPlugin extends Plugin
 	public void onActorDeath(ActorDeath actorDeath)
 	{
 		Actor actor = actorDeath.getActor();
+
+		if (actor != null && actor == client.getLocalPlayer())
+		{
+			onMyDeath();
+			return;
+		}
 
 		if (!(actor instanceof NPC))
 		{
@@ -618,7 +647,7 @@ public class MonsterLogPlugin extends Plugin
 			SwingUtilities.invokeLater(() -> refreshMasterList(false));
 		}
 
-		if ("hideCards".equals(key) || "hidePostcards".equals(key))
+		if ("hideCards".equals(key) || "hidePostcards".equals(key) || "showDeaths".equals(key))
 		{
 			SwingUtilities.invokeLater(() ->
 			{
@@ -634,6 +663,12 @@ public class MonsterLogPlugin extends Plugin
 	boolean hideCards()
 	{
 		return config.hideCards();
+	}
+
+	/** Whether deaths are shown. They are still counted and saved while hidden. */
+	boolean showDeaths()
+	{
+		return config.showDeaths();
 	}
 
 	/** Whether Death's postcards are hidden. New ones are still saved. */
@@ -657,9 +692,10 @@ public class MonsterLogPlugin extends Plugin
 		loot.clear();
 		custom.clear();
 		hidden.clear();
-		rankReached = 0;
 		cardBook.clear();
 		jars.clear();
+		deaths.clear();
+		unknownDeaths = 0;
 
 		loggedIn = storage.hasAccount();
 
@@ -671,8 +707,9 @@ public class MonsterLogPlugin extends Plugin
 			loot.putAll(data.loot);
 			custom.addAll(data.custom);
 			hidden.addAll(data.hidden);
-			rankReached = data.rank;
 			jars.putAll(data.jars);
+			deaths.putAll(data.deaths);
+			unknownDeaths = data.unknownDeaths;
 			cardBook.load(data.pointed, data.cards, data.graded, data.freeGrades, data.starterGiven);
 		}
 
@@ -994,9 +1031,11 @@ public class MonsterLogPlugin extends Plugin
 		custom.addAll(merged.custom);
 		hidden.clear();
 		hidden.addAll(merged.hidden);
-		rankReached = merged.rank;
 		jars.clear();
 		jars.putAll(merged.jars);
+		deaths.clear();
+		deaths.putAll(merged.deaths);
+		unknownDeaths = merged.unknownDeaths;
 		cardBook.load(merged.pointed, merged.cards, merged.graded, merged.freeGrades, merged.starterGiven);
 
 		rebuildMaster();
@@ -1134,7 +1173,6 @@ public class MonsterLogPlugin extends Plugin
 	private static LogData normalized(LogData in)
 	{
 		LogData out = new LogData();
-		out.rank = Rank.clamp(in.rank);
 		out.starterGiven = in.starterGiven;
 
 		if (in.graded != null)
@@ -1178,6 +1216,21 @@ public class MonsterLogPlugin extends Plugin
 				}
 			}
 		}
+
+		if (in.deaths != null)
+		{
+			for (Map.Entry<String, Integer> entry : in.deaths.entrySet())
+			{
+				String name = NameUtil.normalize(entry.getKey());
+
+				if (!name.isEmpty() && entry.getValue() != null && entry.getValue() > 0)
+				{
+					out.deaths.merge(name, entry.getValue(), Integer::sum);
+				}
+			}
+		}
+
+		out.unknownDeaths = Math.max(0, in.unknownDeaths);
 
 		if (in.pointed != null)
 		{
@@ -1278,7 +1331,6 @@ public class MonsterLogPlugin extends Plugin
 		LogData data = new LogData();
 		data.kills.putAll(killCounts);
 		data.loot.putAll(loot);
-		data.rank = rankReached;
 		data.pointed.addAll(cardBook.pointed);
 		data.cards.addAll(cardBook.cards);
 		data.graded.putAll(cardBook.graded);
@@ -1286,6 +1338,8 @@ public class MonsterLogPlugin extends Plugin
 		data.freeGrades.addAll(cardBook.freeGrades);
 		data.starterGiven = cardBook.starterGiven;
 		data.jars.putAll(jars);
+		data.deaths.putAll(deaths);
+		data.unknownDeaths = unknownDeaths;
 
 		// Only keep dates for monsters that are still green.
 		for (Map.Entry<String, Long> entry : doneAt.entrySet())
@@ -1311,7 +1365,6 @@ public class MonsterLogPlugin extends Plugin
 
 	private void refreshPanel()
 	{
-		updateRank();
 		awardCards();
 		updateTileMarks();
 
@@ -1319,6 +1372,7 @@ public class MonsterLogPlugin extends Plugin
 		{
 			panel.refreshCards();
 			panel.setLoot(loot);
+			panel.setDeaths(deaths, unknownDeaths);
 			panel.rebuild(masterList, killCounts, doneAt);
 			panel.setProgress(killCounts.size(), listSize());
 		}
@@ -1344,6 +1398,214 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		tileOverlay.setUnlogged(java.util.Collections.unmodifiableSet(red));
+	}
+
+	// ---- Deaths ----
+
+	// A death from poison, venom or another hurt-over-time effect goes to the last monster that hit you, if it hit you
+	// within this many game ticks (about 2 minutes).
+	private static final int OVER_TIME_TICKS = 200;
+	// The hit that killed you is the last one, landing just before you die.
+	private static final int KILLING_HIT_TICKS = 3;
+	// Hits that keep hurting after the attack: poison, venom, disease, burn and bleed.
+	private static final Set<Integer> OVER_TIME = Set.of(HitsplatID.POISON, HitsplatID.VENOM, HitsplatID.DISEASE,
+		HitsplatID.BURN, HitsplatID.BLEED);
+	// Hitsplats that don't take hitpoints.
+	private static final Set<Integer> NOT_DAMAGE = Set.of(HitsplatID.HEAL, HitsplatID.CYAN_UP, HitsplatID.CYAN_DOWN,
+		HitsplatID.PRAYER_DRAIN, HitsplatID.SANITY_DRAIN, HitsplatID.SANITY_RESTORE, HitsplatID.DISEASE_BLOCKED);
+
+	/** Remembers what hurt you, so a death can be put on the monster that caused it. Client thread. */
+	private void noteHitOnMe(Hitsplat hit)
+	{
+		int type = hit.getHitsplatType();
+
+		if (hit.getAmount() <= 0 || NOT_DAMAGE.contains(type))
+		{
+			return;
+		}
+
+		lastDamageTick = client.getTickCount();
+		lastDamageOverTime = OVER_TIME.contains(type);
+		lastDamageBy = lastDamageOverTime ? null : attackerName();
+
+		if (lastDamageBy != null)
+		{
+			lastHitBy = lastDamageBy;
+			lastHitByTick = lastDamageTick;
+		}
+	}
+
+	private void forgetHitsOnMe()
+	{
+		lastDamageTick = -1;
+		lastDamageOverTime = false;
+		lastDamageBy = null;
+		lastHitBy = null;
+		lastHitByTick = -1;
+	}
+
+	/**
+	 * You died: works out what killed you and counts it. The game doesn't say, so this is a guess, in this order:
+	 * the monster attacking you when the killing hit landed, then a monster attacking you now, then (for poison and
+	 * the like) the last monster that hit you if it was recent. Anything else is Unknown. Client thread.
+	 */
+	private void onMyDeath()
+	{
+		int now = client.getTickCount();
+		boolean recentHit = lastDamageTick >= 0 && now - lastDamageTick <= KILLING_HIT_TICKS;
+		String killer = recentHit && !lastDamageOverTime ? lastDamageBy : null;
+
+		if (killer == null)
+		{
+			killer = attackerName();
+		}
+
+		if (killer == null && lastDamageOverTime && lastHitBy != null && now - lastHitByTick <= OVER_TIME_TICKS)
+		{
+			killer = lastHitBy;
+		}
+
+		log.debug("Monster Log: died, killed by {}", killer == null ? "unknown" : killer);
+		forgetHitsOnMe();
+		String name = killer;
+		SwingUtilities.invokeLater(() -> recordDeath(name));
+	}
+
+	/** The name of the monster most likely attacking you now, or null. */
+	private String attackerName()
+	{
+		NPC npc = attacker();
+
+		if (npc == null)
+		{
+			return null;
+		}
+
+		String name = NameUtil.normalize(npc.getName());
+		return name == null || name.isEmpty() || name.equals("null") ? null : name;
+	}
+
+	/**
+	 * The monster most likely attacking you now: the one you're fighting, if it is fighting you back, or else the
+	 * nearest monster with a combat level that has you as its target. Never your own pet. Null if there is none.
+	 */
+	private NPC attacker()
+	{
+		Player me = client.getLocalPlayer();
+
+		if (me == null)
+		{
+			return null;
+		}
+
+		NPC pet = client.getFollower();
+		Actor target = me.getInteracting();
+
+		if (target instanceof NPC && target != pet && target.getInteracting() == me)
+		{
+			return (NPC) target;
+		}
+
+		WorldView view = client.getTopLevelWorldView();
+
+		if (view == null)
+		{
+			return null;
+		}
+
+		WorldPoint here = me.getWorldLocation();
+		NPC nearest = null;
+		int nearestDistance = Integer.MAX_VALUE;
+
+		for (NPC npc : view.npcs())
+		{
+			if (npc == null || npc == pet || npc.getInteracting() != me || npc.getCombatLevel() <= 0)
+			{
+				continue;
+			}
+
+			WorldPoint there = npc.getWorldLocation();
+			int distance = here == null || there == null ? Integer.MAX_VALUE : here.distanceTo(there);
+
+			if (nearest == null || distance < nearestDistance)
+			{
+				nearest = npc;
+				nearestDistance = distance;
+			}
+		}
+
+		return nearest;
+	}
+
+	/** Counts a death against the monster that caused it, or as Unknown when rawName is null. Swing thread. */
+	private void recordDeath(String rawName)
+	{
+		if (!loggedIn)
+		{
+			loadAccount();
+
+			if (!loggedIn)
+			{
+				return;
+			}
+		}
+
+		if (rawName == null)
+		{
+			unknownDeaths++;
+		}
+		else
+		{
+			deaths.merge(canonical(rawName), 1, Integer::sum);
+		}
+
+		refreshPanel();
+
+		try
+		{
+			persist();
+		}
+		catch (RuntimeException e)
+		{
+			log.warn("Monster Log: could not save after a death", e);
+		}
+	}
+
+	/** How many times a monster has killed you. Null gives the Unknown deaths. */
+	int deathCount(String name)
+	{
+		if (name == null)
+		{
+			return unknownDeaths;
+		}
+
+		Integer count = deaths.get(name);
+		return count == null ? 0 : count;
+	}
+
+	/** Sets by hand how many times a monster has killed you. Null sets the Unknown deaths. Zero clears it. */
+	public void setDeathCount(String name, int count)
+	{
+		if (!loggedIn)
+		{
+			return;
+		}
+
+		if (name == null)
+		{
+			unknownDeaths = Math.max(0, count);
+		}
+		else if (count > 0)
+		{
+			deaths.put(name, count);
+		}
+		else
+		{
+			deaths.remove(name);
+		}
+
+		persist();
+		refreshPanel();
 	}
 
 	// ---- Cards ----
@@ -1459,10 +1721,13 @@ public class MonsterLogPlugin extends Plugin
 		return new java.util.ArrayList<>(cardBook.cards);
 	}
 
-	/** How many cards can be collected: one for every monster on the official list. It grows as the game does. */
-	public int cardTotal()
+	/** Every card there is, A to Z: one for every monster on the official list, plus any you own that isn't on it. */
+	public java.util.List<String> cardAllNames()
 	{
-		return knownNames.size();
+		java.util.Set<String> all = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		all.addAll(knownNames);
+		all.addAll(cardBook.cards);
+		return new java.util.ArrayList<>(all);
 	}
 
 	/**
@@ -1558,6 +1823,44 @@ public class MonsterLogPlugin extends Plugin
 		return config.downloadCardArt();
 	}
 
+	/** Whether the Monster Log window skips the book opening animation (the box in the window). */
+	public boolean skipBookOpening()
+	{
+		return config.skipBookOpening();
+	}
+
+	/** Saves the window's Skip book opening box. */
+	public void setSkipBookOpening(boolean skip)
+	{
+		configManager.setConfiguration("monsterlog", "skipBookOpening", skip);
+	}
+
+	/** Whether the card collection window skips its binder opening animation (its own Skip book opening box). */
+	public boolean skipCardOpening()
+	{
+		return config.skipCardOpening();
+	}
+
+	/** Saves the card collection window's Skip book opening box. */
+	public void setSkipCardOpening(boolean skip)
+	{
+		configManager.setConfiguration("monsterlog", "skipCardOpening", skip);
+	}
+
+	/** What the Monster Log window's boxes show under each name: kills, loot, deaths (its Show in boxes ticks). */
+	public boolean[] boxShows()
+	{
+		return new boolean[]{config.boxKills(), config.boxLoot(), config.boxDeaths()};
+	}
+
+	/** Saves the window's Show in boxes ticks. */
+	public void setBoxShows(boolean kills, boolean loot, boolean deaths)
+	{
+		configManager.setConfiguration("monsterlog", "boxKills", kills);
+		configManager.setConfiguration("monsterlog", "boxLoot", loot);
+		configManager.setConfiguration("monsterlog", "boxDeaths", deaths);
+	}
+
 	/** Whether the card grading animation is on. */
 	public boolean gradingAnimationEnabled()
 	{
@@ -1609,29 +1912,5 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		return total;
-	}
-
-	/** Keeps the saved progress level (it only ever goes up). It is no longer shown anywhere. */
-	private void updateRank()
-	{
-		if (!loggedIn)
-		{
-			return;
-		}
-
-		int total = listSize();
-
-		if (total < Rank.MIN_LIST_FOR_RANKS)
-		{
-			return;
-		}
-
-		int earned = Rank.forProgress(killCounts.size(), total);
-
-		if (earned > rankReached)
-		{
-			rankReached = earned;
-			persist();
-		}
 	}
 }
