@@ -14,6 +14,7 @@ import java.awt.GridLayout;
 import java.awt.RenderingHints;
 import java.awt.Insets;
 import java.awt.Rectangle;
+import java.awt.Window;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyAdapter;
@@ -51,6 +52,8 @@ import javax.swing.JViewport;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.PluginPanel;
@@ -165,7 +168,7 @@ class MonsterLogPanel extends PluginPanel
 	private final JLabel problemLabel = new JLabel();
 	private final JButton retryButton = new JButton("Retry");
 
-	private final JButton notesButton = new JButton("Postcards from Death");
+	private final JButton overviewButton = new JButton("Overview");
 	private final JButton settingsButton = new JButton("Settings");
 	private final JButton moreButton = new JButton("More...");
 	private final JButton cardsButton = new JButton("Card collection");
@@ -173,15 +176,16 @@ class MonsterLogPanel extends PluginPanel
 
 	// Under the More... button.
 	private final JPopupMenu moreMenu = new JPopupMenu();
+	// When the More... list last closed, and whether the latest click on More... was the one that closed it.
+	private long moreMenuClosedAt;
+	private boolean moreClickClosed;
 	private final JButton refreshButton = new JButton("Refresh list");
 	private boolean refreshing;
-	private final JMenuItem overviewItem = new JMenuItem("Overview");
+	private final JMenuItem notesItem = new JMenuItem("Death's Postcards");
+	private final JMenuItem guideItem = new JMenuItem("Quick Guide and Tips");
 	private final JMenuItem addItem = new JMenuItem("Add monster");
 	private final JMenuItem exportItem = new JMenuItem("Export log");
 	private final JMenuItem importItem = new JMenuItem("Import log");
-
-	// The lines of the Quick Guide and Tips. Filled in by applyHidden().
-	private final JPanel hintBox = new JPanel(new GridLayout(0, 1, 0, 2));
 
 	// The small buttons under the Death's Monster Log button, three across, each with an icon over its name.
 	private final GridLayout smallGridLayout = new GridLayout(0, 3, 4, 4);
@@ -191,6 +195,7 @@ class MonsterLogPanel extends PluginPanel
 	private MonsterLogWindow logWindow;
 	private NotesWindow notesWindow;
 	private OverviewWindow overview;
+	private SettingsWindow settingsWindow;
 	private int progressDone = 0;
 	private int progressTotal = 0;
 	// One button: "Collapse all" when every letter group shown is open, otherwise "Expand all".
@@ -216,6 +221,19 @@ class MonsterLogPanel extends PluginPanel
 	// How many times each monster has killed you, and the deaths not put on a monster.
 	private Map<String, Integer> deaths = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	private int unknownDeaths;
+
+	/** The globe on a stand from the Overview button, drawn whole pixels bigger (scale 2 is 48 by 48) so it stays sharp. */
+	static ImageIcon globeIcon(int scale)
+	{
+		java.awt.image.BufferedImage img = ImageUtil.loadImageResource(MonsterLogPanel.class, "monsterlog_btn_globe.png");
+		java.awt.image.BufferedImage big = new java.awt.image.BufferedImage(img.getWidth() * scale, img.getHeight() * scale,
+			java.awt.image.BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = big.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+		g.drawImage(img, 0, 0, big.getWidth(), big.getHeight(), null);
+		g.dispose();
+		return new ImageIcon(big);
+	}
 
 	/** The logo picture shrunk smoothly to the size wanted (the file is bigger so it stays sharp). */
 	static ImageIcon logoIcon(int w, int h)
@@ -339,17 +357,53 @@ class MonsterLogPanel extends PluginPanel
 		exportItem.addActionListener(e -> promptExport());
 		importItem.setToolTipText("Merge a backup file into your log. Nothing is removed.");
 		importItem.addActionListener(e -> promptImport());
-		// The Overview also opens from the book logo and the title.
-		overviewItem.setToolTipText("Your progress, numbers and top 10");
-		overviewItem.addActionListener(e -> showOverview());
-		moreMenu.add(overviewItem);
+		notesItem.setToolTipText("Postcards from Death");
+		notesItem.addActionListener(e -> showNotes());
+		guideItem.setToolTipText("How to use Monster Log, and some tips");
+		guideItem.addActionListener(e -> showGuide());
+		moreMenu.add(notesItem);
+		moreMenu.add(guideItem);
 		moreMenu.add(addItem);
 		moreMenu.add(exportItem);
 		moreMenu.add(importItem);
 
-		moreButton.setToolTipText("Open the Overview, add a monster, export or import your log");
+		moreButton.setToolTipText("Postcards from Death, the Quick Guide, add a monster, export or import your log");
+		// Clicking More... while its list is open closes the list. That click closes the list before the button
+		// hears it, so the button notes the list just closed and doesn't open it again.
+		moreMenu.addPopupMenuListener(new PopupMenuListener()
+		{
+			@Override
+			public void popupMenuWillBecomeVisible(PopupMenuEvent e)
+			{
+			}
+
+			@Override
+			public void popupMenuWillBecomeInvisible(PopupMenuEvent e)
+			{
+				moreMenuClosedAt = System.currentTimeMillis();
+			}
+
+			@Override
+			public void popupMenuCanceled(PopupMenuEvent e)
+			{
+			}
+		});
+		moreButton.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mousePressed(MouseEvent e)
+			{
+				moreClickClosed = System.currentTimeMillis() - moreMenuClosedAt < 100;
+			}
+		});
 		moreButton.addActionListener(e ->
 		{
+			if (moreClickClosed)
+			{
+				moreClickClosed = false;
+				return;
+			}
+
 			moreMenu.setPopupSize(Math.max(moreButton.getWidth(), moreMenu.getPreferredSize().width),
 				moreMenu.getPreferredSize().height);
 			moreMenu.show(moreButton, 0, moreButton.getHeight());
@@ -359,12 +413,16 @@ class MonsterLogPanel extends PluginPanel
 		cardsButton.addActionListener(e -> showCards());
 		logButton.setToolTipText("Open the big Monster Log window");
 		logButton.addActionListener(e -> showLogWindow());
-		settingsButton.setToolTipText("Where to find this plugin's settings");
-		settingsButton.addActionListener(e -> showSettingsHelp());
+		settingsButton.setToolTipText("Every Monster Log setting in one window");
+		settingsButton.addActionListener(e -> showSettings());
 
 		expandAllButton.addActionListener(e -> setAllGroups(!allGroupsOpen));
 
-		for (JButton button : new JButton[]{notesButton, refreshButton, cardsButton, logButton, moreButton,
+		// The Overview also opens from the book logo and the title.
+		overviewButton.setToolTipText("Your progress, numbers and top 10");
+		overviewButton.addActionListener(e -> showOverview());
+
+		for (JButton button : new JButton[]{overviewButton, refreshButton, cardsButton, logButton, moreButton,
 			expandAllButton, settingsButton})
 		{
 			compact(button);
@@ -372,8 +430,8 @@ class MonsterLogPanel extends PluginPanel
 
 		// The small buttons: an icon over a short name, in a grid of three across.
 		Object[][] gridButtons = {
-			{expandAllButton, "expand"}, {cardsButton, "card"}, {notesButton, "mail"},
-			{refreshButton, "refresh"}, {settingsButton, "gear"}, {moreButton, "more"}};
+			{overviewButton, "globe"}, {cardsButton, "card"}, {refreshButton, "refresh"},
+			{expandAllButton, "expand"}, {settingsButton, "gear"}, {moreButton, "more"}};
 
 		for (Object[] entry : gridButtons)
 		{
@@ -388,29 +446,36 @@ class MonsterLogPanel extends PluginPanel
 			button.putClientProperty(OsrsStyle.TEXT_COLOR, OsrsStyle.TEXT);
 		}
 
-		notesButton.setText("Postcards");
 		cardsButton.setText("Cards");
 		refreshButton.setText("Refresh");
-		notesButton.setToolTipText("Postcards from Death");
 		expandAllButton.setToolTipText("Open or close every letter in the list");
-		notesButton.addActionListener(e -> showNotes());
 
-		// The Death's Monster Log button is taller, with its name on one line in the biggest size that fits (22, or 16 if too wide).
+		// The Death's Monster Log button is taller, with its name on one line in the biggest size that fits (24, 23 or 22,
+		// or 16 if none fits).
 		logButton.setText("Death's Monster Log");
+		// Gold like the title plate on the book's cover, with a smaller line under its name.
+		logButton.putClientProperty(OsrsStyle.GOLD_PLATE, "Click to view log");
 		logButton.setMargin(new Insets(16, 1, 16, 1));
-		logButton.setPreferredSize(new Dimension(0, 44));
+		// As tall as the small buttons under it.
+		logButton.setPreferredSize(new Dimension(0, 50));
 		logButton.setFont(logButton.getFont().deriveFont(java.awt.Font.BOLD, 16f));
 		logButton.addComponentListener(new java.awt.event.ComponentAdapter()
 		{
 			@Override
 			public void componentResized(java.awt.event.ComponentEvent e)
 			{
-				float size = 22f;
-				java.awt.Font big = logButton.getFont().deriveFont(java.awt.Font.BOLD, size);
+				// The biggest of these sizes that fits the button's width, or the sharp small size if none does.
+				float size = 16f;
 
-				if (logButton.getFontMetrics(big).stringWidth(logButton.getText()) > logButton.getWidth() - 16)
+				for (float tryIt : new float[]{24f, 23f, 22f})
 				{
-					size = 16f;
+					java.awt.Font big = logButton.getFont().deriveFont(java.awt.Font.BOLD, tryIt);
+
+					if (logButton.getFontMetrics(big).stringWidth(logButton.getText()) <= logButton.getWidth() - 12)
+					{
+						size = tryIt;
+						break;
+					}
 				}
 
 				if (logButton.getFont().getSize2D() != size)
@@ -420,8 +485,8 @@ class MonsterLogPanel extends PluginPanel
 			}
 		});
 
-		// Death's Monster Log, then the grid: Expand all, Cards, Postcards, Refresh, Settings, More...
-		// Overview and Add monster are under More...
+		// Death's Monster Log, then the grid: Overview, Cards, Refresh, then Expand all, Settings, More...
+		// Postcards, the Quick Guide and Add monster are under More...
 		JPanel bigAndSmall = new JPanel(new BorderLayout(0, 6));
 		bigAndSmall.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		bigAndSmall.add(logButton, BorderLayout.NORTH);
@@ -437,41 +502,9 @@ class MonsterLogPanel extends PluginPanel
 		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		buttons.add(bigAndSmall, BorderLayout.NORTH);
 
-		hintBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
-
-		// The hints fold away under a clickable title.
-		JLabel hintTitle = new JLabel("Quick Guide and Tips");
-		hintTitle.setIcon(new HintArrowIcon(false));
-		hintTitle.setIconTextGap(8);
-		hintTitle.setForeground(OsrsStyle.ORANGE);
-		hintTitle.setFont(hintTitle.getFont().deriveFont(Font.BOLD, 16f));
-		hintTitle.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-		hintTitle.setToolTipText("Click to show or hide");
-		hintTitle.setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
-
-		JPanel hintSection = new JPanel(new BorderLayout());
-		hintSection.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		hintSection.add(hintTitle, BorderLayout.NORTH);
-		hintSection.add(hintBox, BorderLayout.CENTER);
-		hintBox.setVisible(false); // closed until the player clicks the title
-
-		hintTitle.addMouseListener(new MouseAdapter()
-		{
-			@Override
-			public void mouseClicked(MouseEvent e)
-			{
-				boolean show = !hintBox.isVisible();
-				hintBox.setVisible(show);
-				hintTitle.setIcon(new HintArrowIcon(show));
-				hintSection.revalidate();
-				hintSection.repaint();
-			}
-		});
-
 		JPanel south = new JPanel(new BorderLayout(0, 6));
 		south.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		south.add(buttons, BorderLayout.NORTH);
-		south.add(hintSection, BorderLayout.SOUTH);
 
 		JPanel summaryBox = new JPanel(new BorderLayout(0, 4));
 		summaryBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -751,7 +784,7 @@ class MonsterLogPanel extends PluginPanel
 		applyHidden();
 	}
 
-	/** Shows or hides the card collection and the postcards, to match the two Hide settings. */
+	/** Shows or hides the card collection, the postcards and the deaths, to match the three Show settings. */
 	void applyHidden()
 	{
 		boolean hideCards = plugin.hideCards();
@@ -762,25 +795,19 @@ class MonsterLogPanel extends PluginPanel
 		boolean showDeaths = plugin.showDeaths();
 		deathsBox.setVisible(showDeaths);
 		deathItem.setVisible(showDeaths);
-		notesButton.setVisible(!hidePostcards);
-		// Only the shown buttons go in the grid. With four, it is two across so there is no gap.
+		notesItem.setVisible(!hidePostcards);
+		// Only the shown buttons go in the grid, three across.
 		smallGrid.removeAll();
-		smallGrid.add(expandAllButton);
+		smallGrid.add(overviewButton);
 		if (!hideCards)
 		{
 			smallGrid.add(cardsButton);
 		}
-		if (!hidePostcards)
-		{
-			smallGrid.add(notesButton);
-		}
-		for (JButton button : new JButton[]{refreshButton, settingsButton, moreButton})
+		for (JButton button : new JButton[]{refreshButton, expandAllButton, settingsButton, moreButton})
 		{
 			smallGrid.add(button);
 		}
-		smallGridLayout.setColumns(smallGrid.getComponentCount() == 4 ? 2 : 3);
 		smallGrid.revalidate();
-		fillHints();
 
 		if (hideCards && cardsWindow != null)
 		{
@@ -809,39 +836,38 @@ class MonsterLogPanel extends PluginPanel
 		repaint();
 	}
 
-	/** The Quick Guide's lines, without the tips for anything that is hidden. */
-	private void fillHints()
+	/** Opens the Quick Guide and Tips as a message, without the tips for anything that is hidden. */
+	private void showGuide()
 	{
-		hintBox.removeAll();
-		addHint("- Right-click a monster/NPC to", false, 0);
+		List<String> tips = new ArrayList<>();
+		tips.add(plugin.hideCards()
+			? "Right-click a monster/NPC to look it up on the wiki or edit it"
+			: "Right-click a monster/NPC to look it up on the wiki, view its card or edit it");
+		tips.add("Click a letter to open or close it");
 
-		if (plugin.hideCards())
-		{
-			addHint("look it up on the wiki or edit it", true, 0);
-		}
-		else
-		{
-			addHint("look it up on the wiki, view its", true, 0);
-			addHint("card or edit it", true, 0);
-		}
-
-		addHint("- Click a letter to open or close it", false, 0);
-
+		// The shared tips come in short lines for narrow spaces. Here each tip is one line again.
 		for (String[] line : sharedHints())
 		{
-			boolean indent = "1".equals(line[1]);
-			addHint(line[0], indent, indent ? 0 : 4);
+			if ("1".equals(line[1]) && !tips.isEmpty())
+			{
+				tips.set(tips.size() - 1, tips.get(tips.size() - 1) + " " + line[0]);
+			}
+			else
+			{
+				tips.add(line[0].startsWith("- ") ? line[0].substring(2) : line[0]);
+			}
 		}
-	}
 
-	private void addHint(String text, boolean indent, int above)
-	{
-		JLabel label = new JLabel(text);
-		label.setForeground(OsrsStyle.TEXT);
-		// Line up second lines under the words, not under the hyphen.
-		int left = indent ? label.getFontMetrics(label.getFont()).stringWidth("- ") : 0;
-		label.setBorder(BorderFactory.createEmptyBorder(above, left, 0, 0));
-		hintBox.add(label);
+		StringBuilder text = new StringBuilder("<html><body style='width: 340px'>");
+
+		for (String tip : tips)
+		{
+			text.append("<p style='margin-bottom: 6px'>&bull; ")
+				.append(tip.replace("&", "&amp;").replace("<", "&lt;"))
+				.append("</p>");
+		}
+
+		OsrsStyle.info(this, "Quick Guide and Tips", text.append("</body></html>").toString());
 	}
 
 	/** The tips at the end of the Quick Guide. "1" lines are indented. */
@@ -1123,9 +1149,15 @@ class MonsterLogPanel extends PluginPanel
 		}
 	}
 
-	/** Closes the card, overview, Monster Log and postcard windows when the plugin is turned off. */
+	/** Closes the card, overview, Monster Log, postcard and settings windows when the plugin is turned off. */
 	void closeWindows()
 	{
+		if (settingsWindow != null)
+		{
+			settingsWindow.dispose();
+			settingsWindow = null;
+		}
+
 		if (notesWindow != null)
 		{
 			notesWindow.dispose();
@@ -1156,7 +1188,7 @@ class MonsterLogPanel extends PluginPanel
 		if (overview == null)
 		{
 			overview = new OverviewWindow(SwingUtilities.getWindowAncestor(this), !plugin.hideCards(), plugin.showDeaths(),
-				this::promptDeathCount);
+				this::promptDeathCount, this::monsterPicture);
 		}
 
 		updateOverview();
@@ -1205,10 +1237,10 @@ class MonsterLogPanel extends PluginPanel
 		logWindow.toFront();
 	}
 
-	/** The button says how many postcards are waiting: "Postcards (1)". */
+	/** The Death's Postcards item under More... says how many postcards are waiting: "Death's Postcards (1)". */
 	void setNotesUnread(int unread)
 	{
-		notesButton.setText(unread > 0 ? "Postcards (" + unread + ")" : "Postcards");
+		notesItem.setText(unread > 0 ? "Death's Postcards (" + unread + ")" : "Death's Postcards");
 	}
 
 	private void showNotes()
@@ -1278,16 +1310,42 @@ class MonsterLogPanel extends PluginPanel
 		problemBox.revalidate();
 	}
 
-	/** RuneLite doesn't let a plugin open its own settings, so this says where they are. */
-	private void showSettingsHelp()
+	/** Opens the Settings window, or brings it to the front if it is already open. */
+	private void showSettings()
 	{
-		OsrsStyle.info(this, "Settings",
-			"<html><body style='width: 260px'>Monster Log's settings are in RuneLite's own settings:"
-				+ "<ol style='margin-top: 4px; margin-bottom: 0px'>"
-				+ "<li>Click the wrench icon on the right side of RuneLite.</li>"
-				+ "<li>Type \"Monster Log\" in the search box.</li>"
-				+ "<li>Click the little gear next to Monster Log.</li>"
-				+ "</ol></body></html>");
+		Window owner = SwingUtilities.getWindowAncestor(this);
+
+		if (settingsWindow == null || !settingsWindow.isDisplayable())
+		{
+			settingsWindow = new SettingsWindow(owner, plugin);
+			settingsWindow.placeOnScreen(owner);
+		}
+		else
+		{
+			settingsWindow.reload();
+		}
+
+		settingsWindow.setVisible(true);
+		settingsWindow.toFront();
+	}
+
+	/** A setting changed (here or on RuneLite's settings page), so the open windows show it. Saved data is skipped. */
+	void settingsChanged(String key)
+	{
+		if (settingsWindow != null && settingsWindow.isDisplayable() && settingsWindow.shows(key))
+		{
+			settingsWindow.reload();
+		}
+
+		if (logWindow != null && "skipBookOpening".equals(key))
+		{
+			logWindow.skipChanged();
+		}
+
+		if (cardsWindow != null && "skipCardOpening".equals(key))
+		{
+			cardsWindow.skipChanged();
+		}
 	}
 
 	private void promptExport()

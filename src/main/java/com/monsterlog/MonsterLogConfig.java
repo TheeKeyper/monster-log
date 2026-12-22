@@ -171,15 +171,16 @@ public interface MonsterLogConfig extends Config
 	String tradingCardsSection = "tradingCards";
 
 	@ConfigItem(
-		keyName = "hideCards",
-		name = "Hide card collection",
-		description = "Hides the Cards button, the card book and other card info. You still earn cards and points, and they stay saved.",
+		keyName = "showCards",
+		name = "Show card collection",
+		description = "Shows the Cards button, the card book and other card info. "
+			+ "When off, you still earn cards and points, and they stay saved.",
 		position = 1,
 		section = tradingCardsSection
 	)
-	default boolean hideCards()
+	default boolean showCards()
 	{
-		return false;
+		return true;
 	}
 
 	@ConfigItem(
@@ -217,15 +218,15 @@ public interface MonsterLogConfig extends Config
 	String postcardsSection = "postcards";
 
 	@ConfigItem(
-		keyName = "hidePostcards",
-		name = "Hide Postcards from Death",
-		description = "Hides the Postcards button. New postcards are still saved for you.",
+		keyName = "showPostcards",
+		name = "Show Postcards from Death",
+		description = "Shows Death's Postcards in the More... menu. When off, new postcards are still saved for you.",
 		position = 1,
 		section = postcardsSection
 	)
-	default boolean hidePostcards()
+	default boolean showPostcards()
 	{
-		return false;
+		return true;
 	}
 
 	@ConfigSection(
@@ -250,7 +251,7 @@ public interface MonsterLogConfig extends Config
 
 	@ConfigItem(
 		keyName = "skipBookOpening",
-		name = "Skip book opening",
+		name = "Skip Monster Log book opening",
 		description = "Set by the Skip book opening box in Death's Monster Log.",
 		hidden = true
 	)
@@ -261,7 +262,7 @@ public interface MonsterLogConfig extends Config
 
 	@ConfigItem(
 		keyName = "skipCardOpening",
-		name = "Skip binder opening",
+		name = "Skip Card Collection book opening",
 		description = "Set by the Skip book opening box in Death's Card Collection.",
 		hidden = true
 	)

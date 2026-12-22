@@ -32,11 +32,12 @@ caught the impling yourself (see What counts as a kill).
 
 ## Using it
 
-* **Overview:** click the book logo or the title at the top of the panel to open
+* **Overview:** click the **Overview** button, the book logo or the title at the top of the panel to open
 a window with your progress, how many monsters are done and to do, your
 total kills, your deaths, the points and cards you have earned, how many of your
 cards are graded, your total loot value, and your top 10 monsters, sorted
-by Most kills, Most loot or Most deaths, or the 10 you logged most recently (Most recent).
+by Most kills, Most loot or Most deaths, or the 10 you logged most recently (Most recent). The top 10 are in boxes like
+Death's Monster Log, two across, each with the monster's picture and its place (#1 to #10) in the corner.
 
 ![The Overview window](docs/overview.png)
 
@@ -48,7 +49,7 @@ Edit kill count..., Edit loot value... (for green monsters, and any monster that
 * **Your progress:** under the title, a bar shows how many monsters/NPCs you have logged, with the percent on the left
 and the count on the right. Under it are your total loot value and your deaths in two boxes (very big loot totals are
 written short, like 10.5M gp; hover for the full amount). Under the Death's Monster Log button, the smaller buttons each
-have an icon over a short name: **Expand all**, **Cards**, **Postcards**, **Refresh**, **Settings** and **More...**
+have an icon over a short name: **Overview**, **Cards** and **Refresh**, then **Expand all**, **Settings** and **More...**
 * **Death's Monster Log:** the big button at the top opens a bigger window in the style of the game's
 collection log. Each time it opens, the purple book with Death's note on the cover swings open and its pages fade into
 the log (2 seconds; click to skip it, or tick **Skip book opening** at the bottom of the window to always skip it). Tabs across the top pick what you see: **A to Z** (everything), **Done**, **To do**, and four ranked lists across all
@@ -65,7 +66,9 @@ Add monster.
 
 ![Death's Monster Log, open on the A to Z tab with monster pictures](docs/log-book-open.png)
 
-* **Postcards from Death:** the **Postcards** button under it opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, the button says how many, like "Postcards (1)", and the unread ones are marked New. Pick a postcard on the left to
+![Death's Monster Log up close: logged monsters show their picture, kills and loot](docs/log-book-boxes.png)
+
+* **Postcards from Death:** **Death's Postcards** under **More...** opens Death's postcards, numbered #1, #2 and so on, oldest first. The window opens on the oldest postcard. When some are unread, it says how many, like "Death's Postcards (1)", and the unread ones are marked New. Pick a postcard on the left to
 read it, and click the card or press **Turn over** to see the picture on the
 front. New postcards come with plugin updates, so nothing is downloaded. Each
 postcard is dated the day you got it: the day you installed the plugin, or the
@@ -73,18 +76,18 @@ day an update brought it.
 
 ![Postcards from Death](docs/postcards.png)
 
-* **Cards:** the button next to Postcards opens Death's Card Collection (see
+* **Cards:** the button next to Overview opens Death's Card Collection (see
 Card collection).
 * **Expand all / Collapse all** (in the panel): one button that opens or closes
 every letter group. It says Collapse all when every group is open, and Expand
 all otherwise.
 * **Refresh:** checks for new monsters now (see Network use).
-* **Settings:** shows where the plugin's settings are in RuneLite.
-* **More...:** Overview (the same as clicking the book logo or the title), Add monster (adds anything by name, for
-something that isn't on the list), Export log and Import log.
+* **Settings:** opens every Monster Log setting in one window, and says where the same settings are in RuneLite.
+* **More...:** Death's Postcards (see Postcards from Death), Quick Guide and Tips (a short how-to that opens as a message), Add
+monster (adds anything by name, for something that isn't on the list), Export log and Import log.
 
-The panel's hints under the buttons also remind you: every new monster/NPC logged
-gives you its card and 1 point, and 5 points pay to grade a card.
+The Quick Guide and Tips also remind you: every new monster/NPC logged gives you its card and 1 point, and 5 points pay
+to grade a card.
 
 ## What counts as a kill
 
@@ -176,6 +179,9 @@ points you spent on draws come back for you to spend on grading. Cards are no lo
 
 ## Settings
 
+Click **Settings** in the side panel to change them in Monster Log's own window. They are also in RuneLite's settings
+(the wrench icon, then search for Monster Log). A change in one place shows in the other.
+
 The settings are in five sections, with one setting above them:
 
 * **Download updated monster list** (on by default): once a week, checks the OSRS Wiki
@@ -202,22 +208,27 @@ Lumbridge Swamp) don't get a circle.
 
 **Card collection**
 
-* **Hide card collection** (off by default): hides the Cards button,
-the card book and other card info. You still earn cards and points, and they stay saved.
+* **Show card collection** (on by default): shows the Cards button,
+the card book and other card info. When off, you still earn cards and points, and they stay saved.
 * **Download card pictures** (on by default, and you can turn it off). The same pictures show in Death's Monster Log.
 * **Card grading animation** (on by default): a short animation when you grade a card.
 
 **Postcards from Death**
 
-* **Hide Postcards from Death** (off by default): hides the Postcards button.
-New postcards are still saved for you.
+* **Show Postcards from Death** (on by default): shows Death's Postcards in the More... menu.
+When off, new postcards are still saved for you.
 
 **Deaths**
 
 * **Show deaths** (on by default): shows your deaths in the side panel, the Overview and Death's Monster Log. Deaths are
 still counted while it's off.
 
-![Monster Log settings in RuneLite](docs/settings.png)
+**Windows** (only in Monster Log's own Settings window)
+
+* **Skip Monster Log book opening** and **Skip Card Collection book opening** (off by default): the same as the tick boxes at the bottom of Death's
+Monster Log and Death's Card Collection.
+
+![Monster Log's Settings window](docs/settings.png)
 
 
 ## Network use

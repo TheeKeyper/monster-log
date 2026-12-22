@@ -1243,4 +1243,10 @@ final class CardsWindow extends JDialog
 			g2.dispose();
 		}
 	}
+
+	/** Ticks the Skip binder opening box to match the setting, after it was changed in the Settings window. */
+	void skipChanged()
+	{
+		skipBox.setSelected(plugin.skipCardOpening());
+	}
 }

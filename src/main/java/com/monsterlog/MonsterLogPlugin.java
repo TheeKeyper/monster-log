@@ -48,6 +48,7 @@ import net.runelite.client.events.NpcLootReceived;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
@@ -189,6 +190,10 @@ public class MonsterLogPlugin extends Plugin
 	@Override
 	protected void startUp() throws IOException
 	{
+		// "Hide card collection" and "Hide Postcards from Death" became "Show ..." settings. Carries over what was picked.
+		carryOverHideSetting("hideCards", "showCards");
+		carryOverHideSetting("hidePostcards", "showPostcards");
+
 		Filepath dataDirectory = getPluginDirectory();
 		storage.init(dataDirectory);
 		monsterListService.init(dataDirectory);
@@ -281,6 +286,14 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		panel = null;
+	}
+
+	/** Switching RuneLite profiles loads that profile's settings, which may still have the old Hide settings. */
+	@Subscribe
+	public void onProfileChanged(ProfileChanged event)
+	{
+		carryOverHideSetting("hideCards", "showCards");
+		carryOverHideSetting("hidePostcards", "showPostcards");
 	}
 
 	@Subscribe
@@ -647,7 +660,7 @@ public class MonsterLogPlugin extends Plugin
 			SwingUtilities.invokeLater(() -> refreshMasterList(false));
 		}
 
-		if ("hideCards".equals(key) || "hidePostcards".equals(key) || "showDeaths".equals(key))
+		if ("showCards".equals(key) || "showPostcards".equals(key) || "showDeaths".equals(key))
 		{
 			SwingUtilities.invokeLater(() ->
 			{
@@ -657,12 +670,61 @@ public class MonsterLogPlugin extends Plugin
 				}
 			});
 		}
+
+		// Keeps the plugin's own Settings window in step with RuneLite's settings page. Saved data (kills, cards and
+		// so on, kept per account) isn't a setting, so it is skipped.
+		if (event.getProfile() == null)
+		{
+			SwingUtilities.invokeLater(() ->
+			{
+				if (panel != null)
+				{
+					panel.settingsChanged(key);
+				}
+			});
+		}
 	}
 
 	/** Whether the card collection is hidden. Cards and points are still earned and stay saved. */
 	boolean hideCards()
 	{
-		return config.hideCards();
+		return !config.showCards();
+	}
+
+	/** Turns an old "Hide ..." setting into its "Show ..." one (the opposite), then removes the old one. */
+	private void carryOverHideSetting(String oldKey, String newKey)
+	{
+		String hidden = configManager.getConfiguration("monsterlog", oldKey);
+
+		if (hidden == null)
+		{
+			return;
+		}
+
+		if (Boolean.parseBoolean(hidden))
+		{
+			configManager.setConfiguration("monsterlog", newKey, false);
+		}
+
+		configManager.unsetConfiguration("monsterlog", oldKey);
+	}
+
+	/** The plugin's settings, read through RuneLite. */
+	MonsterLogConfig config()
+	{
+		return config;
+	}
+
+	/** Saves one setting. RuneLite's settings page shows the change too. */
+	void setSetting(String key, Object value)
+	{
+		configManager.setConfiguration("monsterlog", key, value);
+	}
+
+	/** Puts one setting back to its default. */
+	void resetSetting(String key)
+	{
+		configManager.unsetConfiguration("monsterlog", key);
 	}
 
 	/** Whether deaths are shown. They are still counted and saved while hidden. */
@@ -674,7 +736,7 @@ public class MonsterLogPlugin extends Plugin
 	/** Whether Death's postcards are hidden. New ones are still saved. */
 	boolean hidePostcards()
 	{
-		return config.hidePostcards();
+		return !config.showPostcards();
 	}
 
 	private void playNewEntrySound()
@@ -1625,7 +1687,7 @@ public class MonsterLogPlugin extends Plugin
 	 */
 	public String markingGives(String name)
 	{
-		if (!loggedIn || config.hideCards() || !knownNames.contains(name))
+		if (!loggedIn || !config.showCards() || !knownNames.contains(name))
 		{
 			return "";
 		}

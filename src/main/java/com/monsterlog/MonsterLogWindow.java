@@ -564,6 +564,12 @@ final class MonsterLogWindow extends JDialog
 		refresh();
 	}
 
+	/** Ticks the Skip book opening box to match the setting, after it was changed in the Settings window. */
+	void skipChanged()
+	{
+		skipBox.setSelected(panel.skipBookOpening());
+	}
+
 	static final int BOX_HEIGHT = 26;
 	// The room in a box besides its two words: the border on each side and the gap between the words.
 	private static final int BOX_PADDING = 10 + 16;
@@ -1487,7 +1493,7 @@ final class MonsterLogWindow extends JDialog
 	}
 
 	/** Splits a name into at most two lines that fit the width; the second ends in "..." if it is still too long. */
-	private static List<String> wrapName(String name, FontMetrics fm, int width)
+	static List<String> wrapName(String name, FontMetrics fm, int width)
 	{
 		List<String> lines = new ArrayList<>();
 

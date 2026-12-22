@@ -5,14 +5,18 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GraphicsConfiguration;
+import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -22,10 +26,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -36,17 +42,19 @@ import javax.swing.JViewport;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
+import javax.swing.UIManager;
 
 /**
- * A separate window opened from the book icon: how much of the list is done,
- * the done / to do / total kills numbers, the total loot value with deaths beside it, and your top 10 by kills, by loot or by deaths.
+ * A separate window opened from the Overview button, the book logo or the title: how much of the list is done,
+ * the done / to do / total kills numbers, the total loot value with deaths beside it, and your top 10 by kills, by loot or by deaths,
+ * in boxes with the monsters' pictures like Death's Monster Log.
  * Doesn't block the game.
  */
 final class OverviewWindow extends JDialog
 {
 	private static final Color DONE = new Color(120, 220, 120);
 	private static final Color TODO = new Color(220, 100, 100);
-	private static final Color LINE = new Color(70, 70, 70);
+	private static final Color LOOT_GOLD = new Color(255, 200, 60);
 	private static final int TOP = 10;
 
 	private final JLabel percentLabel = label("", 48f, Font.BOLD, Color.WHITE);
@@ -87,16 +95,20 @@ final class OverviewWindow extends JDialog
 	private boolean deathsShown = true;
 	// Opens the box for editing a death count: the monster's name (null for Unknown) and the window to show it over.
 	private final BiConsumer<String, Component> editDeaths;
+	// A monster's wiki picture, or null while it loads or when there is none. Calls back when it is ready.
+	private final BiFunction<String, Runnable, BufferedImage> pictures;
 
 	// The points and cards boxes, and the gap under them. Hidden along with the card collection.
 	private final JPanel cardsRow = cardsRow();
 	private final java.awt.Component cardsGap = Box.createVerticalStrut(8);
 
-	OverviewWindow(Window owner, boolean cardsShown, boolean deathsShown, BiConsumer<String, Component> editDeaths)
+	OverviewWindow(Window owner, boolean cardsShown, boolean deathsShown, BiConsumer<String, Component> editDeaths,
+		BiFunction<String, Runnable, BufferedImage> pictures)
 	{
 		super(owner, "Death's Monster Log overview", ModalityType.MODELESS);
 		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 		this.editDeaths = editDeaths;
+		this.pictures = pictures;
 
 		JPanel content = new Content();
 		content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
@@ -292,7 +304,8 @@ final class OverviewWindow extends JDialog
 		row.setAlignmentX(LEFT_ALIGNMENT);
 
 		JLabel logo = new JLabel();
-		logo.setIcon(MonsterLogPanel.logoIcon(40, 50));
+		// The globe from the Overview button, in the corner.
+		logo.setIcon(MonsterLogPanel.globeIcon(2));
 
 		JPanel words = new JPanel(new BorderLayout());
 		words.setOpaque(false);
@@ -591,36 +604,32 @@ final class OverviewWindow extends JDialog
 				OsrsStyle.TEXT));
 		}
 
+		JPanel grid = boxGrid();
+
 		for (int i = 0; i < Math.min(TOP, names.size()); i++)
 		{
 			String name = names.get(i);
 			Integer killValue = kills == null ? null : kills.get(name);
 			int killCount = killValue == null ? 0 : killValue;
-			JPanel row = new JPanel(new BorderLayout(10, 0));
-			row.setOpaque(false);
-			row.setBorder(BorderFactory.createCompoundBorder(
-				i == 0 ? BorderFactory.createEmptyBorder() : BorderFactory.createMatteBorder(1, 0, 0, 0, LINE),
-				BorderFactory.createEmptyBorder(5, 0, 5, 0)));
+			TopBox box = new TopBox(name, i + 1, killCount > 0);
+			box.line(nf.format(killCount) + (killCount == 1 ? " kill" : " kills"), killCount > 0 ? OsrsStyle.TEXT : OsrsStyle.TEXT_OFF);
 
-			JLabel place = label(String.valueOf(i + 1), 16f, Font.BOLD, OsrsStyle.TEXT);
-			place.setPreferredSize(new Dimension(26, 20));
-			JPanel left = new JPanel(new BorderLayout(6, 0));
-			left.setOpaque(false);
-			left.add(place, BorderLayout.WEST);
-			left.add(label(name, 16f, Font.PLAIN, killCount > 0 ? DONE : TODO), BorderLayout.CENTER);
+			if (byRecent)
+			{
+				box.line(LOGGED.format(Instant.ofEpochMilli(valueOf(done, name)).atZone(ZoneId.systemDefault())), OsrsStyle.TEXT);
+			}
+			else
+			{
+				long gp = valueOf(loot, name);
+				box.line(MonsterLogPanel.gp(gp), gp > 0 ? LOOT_GOLD : OsrsStyle.TEXT_OFF);
+			}
 
-			JPanel right = new JPanel(new BorderLayout(14, 0));
-			right.setOpaque(false);
-			String day = byRecent ? LOGGED.format(Instant.ofEpochMilli(valueOf(done, name)).atZone(ZoneId.systemDefault())) : null;
-			right.add(byRecent ? label(day, 16f, Font.PLAIN, OsrsStyle.TEXT)
-				: label(MonsterLogPanel.gp(valueOf(loot, name)), 16f, Font.PLAIN, OsrsStyle.ORANGE), BorderLayout.CENTER);
-			right.add(label(nf.format(killCount) + (killCount == 1 ? " kill" : " kills"), 16f, Font.PLAIN,
-				OsrsStyle.TEXT), BorderLayout.EAST);
+			grid.add(box);
+		}
 
-			row.add(left, BorderLayout.CENTER);
-			row.add(right, BorderLayout.EAST);
-			row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 32));
-			topRows.add(row);
+		if (grid.getComponentCount() > 0)
+		{
+			topRows.add(grid);
 		}
 
 		topRows.revalidate();
@@ -663,80 +672,206 @@ final class OverviewWindow extends JDialog
 		if (names.isEmpty())
 		{
 			topRows.add(label("No deaths yet.", 16f, Font.PLAIN, OsrsStyle.TEXT));
+			topRows.add(Box.createVerticalStrut(8));
 		}
 
 		// The top 10 monsters, then Unknown (null) in its own spot under them.
+		JPanel grid = boxGrid();
 		List<String> shown = new ArrayList<>(names.subList(0, Math.min(TOP, names.size())));
-		shown.add(null);
 
 		for (int i = 0; i < shown.size(); i++)
 		{
-			String name = shown.get(i);
-			Integer killValue = kills == null || name == null ? null : kills.get(name);
-			int killCount = killValue == null ? 0 : killValue;
-			int times = deathsOf(name);
-			JPanel row = new JPanel(new BorderLayout(10, 0));
-			row.setOpaque(false);
-			row.setBorder(BorderFactory.createCompoundBorder(
-				name == null ? BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(names.isEmpty() ? 8 : 12, 0, 0, 0),
-					BorderFactory.createMatteBorder(2, 0, 0, 0, LINE))
-					: i == 0 ? BorderFactory.createEmptyBorder() : BorderFactory.createMatteBorder(1, 0, 0, 0, LINE),
-				BorderFactory.createEmptyBorder(5, 0, 5, 0)));
-			row.setToolTipText("Right-click to edit the death count");
-
-			JLabel place = label(name == null ? "" : String.valueOf(i + 1), 16f, Font.BOLD, OsrsStyle.TEXT);
-			place.setPreferredSize(new Dimension(26, 20));
-			JPanel left = new JPanel(new BorderLayout(6, 0));
-			left.setOpaque(false);
-			left.add(place, BorderLayout.WEST);
-			left.add(label(name == null ? "Unknown" : name, 16f, Font.PLAIN, name == null ? OsrsStyle.TEXT : killCount > 0 ? DONE : TODO),
-				BorderLayout.CENTER);
-
-			JPanel right = new JPanel(new BorderLayout(14, 0));
-			right.setOpaque(false);
-			right.add(label(nf.format(times) + (times == 1 ? " death" : " deaths"), 16f, Font.PLAIN, MonsterLogPanel.DEATHS_RED),
-				BorderLayout.CENTER);
-			right.add(label(name == null ? "" : nf.format(killCount) + (killCount == 1 ? " kill" : " kills"), 16f, Font.PLAIN,
-				OsrsStyle.TEXT), BorderLayout.EAST);
-
-			row.add(left, BorderLayout.CENTER);
-			row.add(right, BorderLayout.EAST);
-			row.setMaximumSize(new Dimension(Integer.MAX_VALUE, name == null ? 50 : 32));
-			row.addMouseListener(new MouseAdapter()
-			{
-				@Override
-				public void mousePressed(MouseEvent e)
-				{
-					menu(e);
-				}
-
-				@Override
-				public void mouseReleased(MouseEvent e)
-				{
-					menu(e);
-				}
-
-				private void menu(MouseEvent e)
-				{
-					if (!e.isPopupTrigger() || editDeaths == null)
-					{
-						return;
-					}
-
-					JPopupMenu popup = new JPopupMenu();
-					JMenuItem edit = new JMenuItem("Edit death count...");
-					edit.addActionListener(ev -> editDeaths.accept(name, OverviewWindow.this));
-					popup.add(edit);
-					OsrsStyle.styleMenu(popup);
-					popup.show(e.getComponent(), e.getX(), e.getY());
-				}
-			});
-			topRows.add(row);
+			grid.add(killerBox(shown.get(i), i + 1, kills, nf));
 		}
+
+		if (grid.getComponentCount() > 0)
+		{
+			topRows.add(grid);
+			topRows.add(Box.createVerticalStrut(12));
+		}
+
+		JPanel unknownRow = boxGrid();
+		unknownRow.add(killerBox(null, 0, kills, nf));
+		topRows.add(unknownRow);
 
 		topRows.revalidate();
 		topRows.repaint();
 		fitHeight();
+	}
+
+	/** The boxes of a top 10 list, two across, each as tall as a box in Death's Monster Log. */
+	private static JPanel boxGrid()
+	{
+		JPanel grid = new JPanel(new GridLayout(0, 2, 6, 6));
+		grid.setOpaque(false);
+		grid.setAlignmentX(LEFT_ALIGNMENT);
+		return grid;
+	}
+
+	/** A box for a monster that killed you, or for Unknown (null). Right-click it to edit the death count. */
+	private TopBox killerBox(String name, int place, Map<String, Integer> kills, NumberFormat nf)
+	{
+		Integer killValue = kills == null || name == null ? null : kills.get(name);
+		int killCount = killValue == null ? 0 : killValue;
+		int times = deathsOf(name);
+		TopBox box = new TopBox(name, place, name == null || killCount > 0);
+		box.line(nf.format(times) + (times == 1 ? " death" : " deaths"), MonsterLogPanel.DEATHS_RED);
+
+		if (name != null)
+		{
+			box.line(nf.format(killCount) + (killCount == 1 ? " kill" : " kills"), killCount > 0 ? OsrsStyle.TEXT : OsrsStyle.TEXT_OFF);
+		}
+
+		box.setToolTipText("Right-click to edit the death count");
+		box.addMouseListener(new MouseAdapter()
+		{
+			@Override
+			public void mousePressed(MouseEvent e)
+			{
+				menu(e);
+			}
+
+			@Override
+			public void mouseReleased(MouseEvent e)
+			{
+				menu(e);
+			}
+
+			private void menu(MouseEvent e)
+			{
+				if (!e.isPopupTrigger() || editDeaths == null)
+				{
+					return;
+				}
+
+				JPopupMenu popup = new JPopupMenu();
+				JMenuItem edit = new JMenuItem("Edit death count...");
+				edit.addActionListener(ev -> editDeaths.accept(name, OverviewWindow.this));
+				popup.add(edit);
+				OsrsStyle.styleMenu(popup);
+				popup.show(e.getComponent(), e.getX(), e.getY());
+			}
+		});
+		return box;
+	}
+
+	/**
+	 * One monster in a top 10 list, drawn like a box in Death's Monster Log: its name at the top left, its numbers under
+	 * it, its picture on the right, and its place (#1 to #10) big and orange in the bottom right corner.
+	 */
+	private final class TopBox extends JComponent
+	{
+		private static final int HEIGHT = 92;
+		private final String name;
+		private final int place;
+		private final boolean logged;
+		private final List<String> lines = new ArrayList<>();
+		private final List<Color> colors = new ArrayList<>();
+		// The picture fitted to the box, and what it was fitted from, so it is only resized when something changes.
+		private BufferedImage fittedFrom;
+		private int fittedSize;
+		private BufferedImage fitted;
+
+		/** A null name is Unknown, with no picture and no place. */
+		TopBox(String name, int place, boolean logged)
+		{
+			this.name = name;
+			this.place = place;
+			this.logged = logged;
+			setFont(UIManager.getFont("Label.font"));
+		}
+
+		void line(String text, Color color)
+		{
+			lines.add(text);
+			colors.add(color);
+		}
+
+		@Override
+		public Dimension getPreferredSize()
+		{
+			return new Dimension(100, HEIGHT);
+		}
+
+		@Override
+		protected void paintComponent(Graphics graphics)
+		{
+			Graphics2D g = (Graphics2D) graphics.create();
+			int w = getWidth();
+			int h = getHeight();
+			g.setColor(logged ? OsrsStyle.STONE : OsrsStyle.DARK);
+			g.fillRect(0, 0, w, h);
+			OsrsStyle.bevel(g, 0, 0, w, h, 1, true);
+
+			Font base = getFont() != null ? getFont() : g.getFont();
+			Font nameFont = base.deriveFont(Font.BOLD, 16f);
+			Font lineFont = base.deriveFont(Font.PLAIN, 16f);
+			Font placeFont = base.deriveFont(Font.BOLD, 20f);
+			int textX = 10;
+			int textRight = w - 8;
+
+			// The picture on the right, only for monsters you have logged, like in Death's Monster Log.
+			BufferedImage picture = logged && name != null && pictures != null ? picture((int) Math.round(w * 0.5), h - 10) : null;
+
+			if (picture != null)
+			{
+				int px = w - 8 - picture.getWidth();
+				g.drawImage(picture, px, (h - picture.getHeight()) / 2, null);
+				textRight = px - 6;
+			}
+
+			g.setFont(nameFont);
+			FontMetrics nameMetrics = g.getFontMetrics();
+			g.setColor(logged ? OsrsStyle.WHITE : OsrsStyle.TEXT_OFF);
+			List<String> nameLines = MonsterLogWindow.wrapName(name == null ? "Unknown" : name, nameMetrics,
+				Math.max(40, textRight - textX));
+
+			for (int i = 0; i < nameLines.size(); i++)
+			{
+				g.drawString(nameLines.get(i), textX, 20 + i * 16);
+			}
+
+			// The numbers sit at the bottom, the last one lowest.
+			g.setFont(lineFont);
+
+			for (int i = 0; i < lines.size(); i++)
+			{
+				g.setColor(colors.get(i));
+				g.drawString(lines.get(i), textX, h - 10 - (lines.size() - 1 - i) * 17);
+			}
+
+			if (place > 0)
+			{
+				String text = "#" + place;
+				g.setFont(placeFont);
+				int x = w - 9 - g.getFontMetrics().stringWidth(text);
+				g.setColor(Color.BLACK);
+				g.drawString(text, x + 1, h - 9);
+				g.setColor(OsrsStyle.ORANGE);
+				g.drawString(text, x, h - 10);
+			}
+
+			g.dispose();
+		}
+
+		private BufferedImage picture(int w, int h)
+		{
+			BufferedImage source = pictures.apply(name, this::repaint);
+
+			if (source == null)
+			{
+				return null;
+			}
+
+			if (source != fittedFrom || fittedSize != w * 10000 + h)
+			{
+				fittedFrom = source;
+				fittedSize = w * 10000 + h;
+				fitted = MonsterLogWindow.fitPicture(source, w, h);
+			}
+
+			return fitted;
+		}
 	}
 
 	/** How many times a monster killed you, or the Unknown deaths for null. */

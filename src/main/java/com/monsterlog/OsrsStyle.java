@@ -37,6 +37,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import javax.swing.plaf.basic.BasicButtonUI;
 import javax.swing.plaf.basic.BasicMenuItemUI;
+import net.runelite.client.ui.FontManager;
 
 /**
  * A stone-and-parchment look for the plugin's own windows and pop-ups, in the spirit of the game's interface.
@@ -61,6 +62,16 @@ final class OsrsStyle
 	static final Color TEXT_OFF = new Color(130, 110, 80);
 	// A button's own text color (a Color as a client property); orange when it has none.
 	static final String TEXT_COLOR = "monsterlog.textColor";
+	/**
+	 * A button with this client property (a String) is drawn like the gold title plate on the book's cover: gold, with
+	 * its name in dark brown and this smaller line under it.
+	 */
+	static final String GOLD_PLATE = "monsterlog.goldPlate";
+	private static final Color PLATE = new Color(166, 137, 59);
+	private static final Color PLATE_HOVER = new Color(182, 152, 70);
+	private static final Color PLATE_LIGHT = new Color(199, 172, 94);
+	private static final Color PLATE_DARK = new Color(112, 88, 30);
+	private static final Color PLATE_TEXT = new Color(50, 32, 8);
 	static final Color RED = new Color(240, 100, 100);
 
 	/** What kind of pop-up this is. It only changes the color of its heading. */
@@ -253,9 +264,55 @@ final class OsrsStyle
 			boolean pressed = model.isArmed() && model.isPressed();
 			g2.setColor(!c.isEnabled() ? BUTTON_OFF : model.isRollover() ? BUTTON_HOVER : BUTTON);
 			g2.fillRect(0, 0, c.getWidth(), c.getHeight());
+			Object plateLine = c.getClientProperty(GOLD_PLATE);
+
+			if (plateLine instanceof String)
+			{
+				paintPlate(g2, b, (String) plateLine, pressed);
+				g2.dispose();
+				return;
+			}
+
 			bevel(g2, 0, 0, c.getWidth(), c.getHeight(), 2, pressed);
 			g2.dispose();
 			super.paint(g, c);
+		}
+
+		/** The gold plate look: gold with a lighter and a darker edge, the name in dark brown, and the small line under it. */
+		private void paintPlate(Graphics2D g, AbstractButton b, String line, boolean pressed)
+		{
+			int w = b.getWidth();
+			int h = b.getHeight();
+			g.setColor(b.getModel().isRollover() ? PLATE_HOVER : PLATE);
+			g.fillRect(0, 0, w, h);
+
+			for (int i = 0; i < 2; i++)
+			{
+				g.setColor(pressed ? PLATE_DARK : PLATE_LIGHT);
+				g.drawLine(i, i, w - 1 - i, i);
+				g.drawLine(i, i, i, h - 1 - i);
+				g.setColor(pressed ? PLATE_LIGHT : PLATE_DARK);
+				g.drawLine(i, h - 1 - i, w - 1 - i, h - 1 - i);
+				g.drawLine(w - 1 - i, i, w - 1 - i, h - 1 - i);
+			}
+
+			g.setColor(OUTLINE);
+			g.drawRect(0, 0, w - 1, h - 1);
+
+			Font name = b.getFont();
+			Font small = FontManager.getRunescapeSmallFont().deriveFont(Font.PLAIN, 16f);
+			FontMetrics nameMetrics = g.getFontMetrics(name);
+			FontMetrics smallMetrics = g.getFontMetrics(small);
+			int shift = pressed ? 1 : 0;
+			// The small line sits near the bottom, and the name in the middle of the room above it.
+			int smallY = h - 7 + shift;
+			int room = smallY - smallMetrics.getAscent() - 2;
+			int nameY = (room - nameMetrics.getAscent()) / 2 + nameMetrics.getAscent() + 1 + shift;
+			g.setColor(PLATE_TEXT);
+			g.setFont(name);
+			g.drawString(b.getText(), (w - nameMetrics.stringWidth(b.getText())) / 2 + shift, nameY);
+			g.setFont(small);
+			g.drawString(line, (w - smallMetrics.stringWidth(line)) / 2 + shift, smallY);
 		}
 
 		@Override

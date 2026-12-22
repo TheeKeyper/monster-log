@@ -140,7 +140,24 @@ final class CardArt
 		this.gson = gson;
 		this.executor = executor;
 		this.downloadsAllowed = downloadsAllowed;
-		this.directory = pluginDirectory.joinSegment("cards-v4");
+		// v5: pictures now come from the monster's info box. The v4 pictures (some were in-game screenshots) are
+		// thrown away, so each one is downloaded again the first time it is shown.
+		this.directory = pluginDirectory.joinSegment("cards-v5");
+		Filepath old = pluginDirectory.joinSegment("cards-v4");
+		executor.execute(() ->
+		{
+			try
+			{
+				if (old.isDirectory())
+				{
+					old.deleteRecursively();
+				}
+			}
+			catch (IOException | RuntimeException e)
+			{
+				log.debug("Monster Log: could not remove the old saved card pictures", e);
+			}
+		});
 	}
 
 	/**
@@ -320,7 +337,7 @@ final class CardArt
 		return Character.toUpperCase(clean.charAt(0)) + clean.substring(1) + suffix + ".png";
 	}
 
-	/** Tries the wiki's own picture for the monster's page first, then guesses at file names. */
+	/** Tries the picture in the monster's info box, then the wiki's own pick for the page, then guesses at file names. */
 	private void download(String name, String key, Runnable onReady)
 	{
 		String[] files = {fileName(name, ""), fileName(name, "_chathead")};
@@ -376,6 +393,7 @@ final class CardArt
 	private void lookedUp(String name, String key, Runnable onReady, Response response, Runnable guesses)
 	{
 		HttpUrl picture = null;
+		HttpUrl render = null;
 		boolean haveInfo = false;
 
 		try (response)
@@ -388,6 +406,7 @@ final class CardArt
 				JsonObject monsters = onlyMonsterPages(root);
 				boolean anyMonster = monsters != null && monsters.getAsJsonObject("query").getAsJsonArray("pages").size() > 0;
 				picture = pickPicture(anyMonster ? monsters : root, name);
+				render = infoboxPicture(root);
 				Info info = pickInfo(root);
 
 				if (info != null)
@@ -408,14 +427,27 @@ final class CardArt
 			// No monster page by that exact name (for example "Servant" is a list of several
 			// pages), so search for pages that start with the name and use the first monster one.
 			searchByPrefix(name, key, onReady, picture, guesses);
+			return;
 		}
-		else if (picture == null)
+
+		fetchBest(render, picture, name, key, onReady, guesses);
+	}
+
+	/**
+	 * Downloads the info-box picture if the page has one, else the wiki's own pick for the page. If one isn't
+	 * usable, the next is tried, and orElse runs when none is.
+	 */
+	private void fetchBest(HttpUrl render, HttpUrl picture, String name, String key, Runnable onReady, Runnable orElse)
+	{
+		Runnable wikiPick = picture == null ? orElse : () -> fetch(picture, name, key, onReady, orElse);
+
+		if (render != null)
 		{
-			guesses.run();
+			fetch(render, name, key, onReady, wikiPick);
 		}
 		else
 		{
-			fetch(picture, name, key, onReady, guesses);
+			wikiPick.run();
 		}
 	}
 
@@ -484,6 +516,7 @@ final class CardArt
 	private void searched(String name, String key, Runnable onReady, Response response, Runnable fallBack, Runnable guesses)
 	{
 		HttpUrl picture = null;
+		HttpUrl render = null;
 
 		try (response)
 		{
@@ -493,6 +526,7 @@ final class CardArt
 			{
 				JsonObject root = onlyMonsterPages(gson.fromJson(body.string(), JsonObject.class));
 				picture = pickPicture(root, name);
+				render = infoboxPicture(root);
 				Info info = pickInfo(root);
 
 				if (info != null)
@@ -507,13 +541,13 @@ final class CardArt
 			log.debug("Monster Log: could not read the page search for {}", name, e);
 		}
 
-		if (picture == null)
+		if (picture == null && render == null)
 		{
 			fallBack.run();
 		}
 		else
 		{
-			fetch(picture, name, key, onReady, guesses);
+			fetchBest(render, picture, name, key, onReady, guesses);
 		}
 	}
 
@@ -550,6 +584,41 @@ final class CardArt
 
 	static Info pickInfo(JsonObject root)
 	{
+		String text = monsterText(root);
+		return text == null ? null : parseInfo(text);
+	}
+
+	private static final java.util.regex.Pattern IMAGE = java.util.regex.Pattern.compile(
+		"(?m)^\\s*\\|\\s*image\\d*\\s*=\\s*\\[\\[\\s*(?:File|Image)\\s*:\\s*([^|\\]]+)", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * The picture in the monster's info box (the "image" line), or null if there isn't one. This is the monster on
+	 * its own, unlike the wiki's automatic pick for the page, which can be an in-game screenshot.
+	 */
+	static HttpUrl infoboxPicture(JsonObject root)
+	{
+		String text = monsterText(root);
+		java.util.regex.Matcher m = text == null ? null : IMAGE.matcher(text);
+
+		if (m == null || !m.find())
+		{
+			return null;
+		}
+
+		String file = m.group(1).trim().replace(' ', '_');
+
+		if (file.isEmpty())
+		{
+			return null;
+		}
+
+		file = Character.toUpperCase(file.charAt(0)) + file.substring(1);
+		return IMAGE_BASE.newBuilder().addPathSegment(file).build();
+	}
+
+	/** The text of the monster's page (the "(monster)" page if there is one), or null. */
+	private static String monsterText(JsonObject root)
+	{
 		if (root == null || !root.has("query") || !root.getAsJsonObject("query").has("pages"))
 		{
 			return null;
@@ -577,7 +646,7 @@ final class CardArt
 			}
 		}
 
-		return text == null ? null : parseInfo(text);
+		return text;
 	}
 
 	private static String pageText(JsonObject page)
