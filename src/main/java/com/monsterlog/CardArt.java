@@ -31,9 +31,10 @@ import net.runelite.client.util.Filepath;
 /**
  * Card pictures. A picture comes from a saved copy on the player's computer if there is one. Otherwise, if the
  * player allows it, it is downloaded once from the OSRS Wiki, shrunk to card size, and saved for next time.
- * If there is no picture (or no connection), the card just shows a plain placeholder. Each name is tried at most
- * once per session, and at most two cards are looked up on the wiki at a time, the newest first, so the wiki is never
- * hammered. Only the most recently shown pictures are kept in memory; the rest load again from their saved copies.
+ * If there is no picture (or no connection), the card just shows a plain placeholder. Each name is tried once per
+ * session, or again after a while if the wiki couldn't be reached. At most two cards are looked up on the wiki at a
+ * time, the newest first, so the wiki is never hammered. Only the most recently shown pictures are kept in memory; the
+ * rest load again from their saved copies.
  */
 @Slf4j
 final class CardArt
@@ -60,6 +61,12 @@ final class CardArt
 			this.maxHit = maxHit;
 			this.examine = examine;
 		}
+
+		/** Whether there is nothing here at all. The card then shows the starter list's numbers instead. */
+		boolean blank()
+		{
+			return combat <= 0 && hitpoints <= 0 && maxHit <= 0 && (examine == null || examine.isEmpty());
+		}
 	}
 
 	// Saved pictures are tiny JSON files so they go through the same safe file helpers as everything else.
@@ -73,6 +80,9 @@ final class CardArt
 		String examine;
 		// When this copy was saved (milliseconds since 1970). 0 in copies saved by older versions.
 		long savedAt;
+		// Whether the wiki answered properly when this copy was saved. If not (or in copies saved by older versions) and
+		// there are no facts in it, the facts are looked up again.
+		boolean answered;
 	}
 
 	/** A saved card is checked against the wiki again once it is this old: about 60 days. */
@@ -134,8 +144,28 @@ final class CardArt
 	private final Map<String, java.util.List<Runnable>> waiting = new ConcurrentHashMap<>();
 	private static final int MAX_WAITING = 20;
 
+	// Cards whose lookup ran into trouble (no connection, or the wiki was busy), so what is missing may still be there.
+	private final Set<String> troubled = ConcurrentHashMap.newKeySet();
+	// Cards that couldn't be downloaded because of that: when each may be tried again, and how often it has failed.
+	private final Map<String, Long> retryAt = new ConcurrentHashMap<>();
+	private final Map<String, Integer> failures = new ConcurrentHashMap<>();
+	// The first retry comes after a minute, and each one after that waits twice as long, up to 32 minutes.
+	private static final int MAX_DOUBLINGS = 5;
+	private final int retryAfterMs;
+	// The waits still running, and whether the plugin was turned off since. Swing thread only.
+	private final Set<javax.swing.Timer> retryTimers = new java.util.HashSet<>();
+	private boolean stopped;
+
 	CardArt(OkHttpClient okHttpClient, Gson gson, Executor executor, BooleanSupplier downloadsAllowed, Filepath pluginDirectory)
 	{
+		this(okHttpClient, gson, executor, downloadsAllowed, pluginDirectory, 60_000);
+	}
+
+	/** Same, with another wait before the first retry (for tests). */
+	CardArt(OkHttpClient okHttpClient, Gson gson, Executor executor, BooleanSupplier downloadsAllowed, Filepath pluginDirectory,
+		int retryAfterMs)
+	{
+		this.retryAfterMs = retryAfterMs;
 		this.okHttpClient = okHttpClient;
 		this.gson = gson;
 		this.executor = executor;
@@ -192,7 +222,9 @@ final class CardArt
 			}
 		}
 
-		if (tried.add(key))
+		Long retry = retryAt.get(key);
+
+		if ((retry == null || System.currentTimeMillis() >= retry) && tried.add(key))
 		{
 			executor.execute(() -> load(name, key, onReady));
 		}
@@ -214,9 +246,14 @@ final class CardArt
 		{
 			finish(key, saved, onReady);
 
-			// Old enough: look the card up again. If that fails, the saved copy simply stays.
+			// Old enough, or saved without its facts: look the card up again. If that fails, the saved copy simply stays.
 			if (stale.remove(key) && downloadsAllowed.getAsBoolean())
 			{
+				if (onReady != null)
+				{
+					waiting.computeIfAbsent(key, k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(onReady);
+				}
+
 				queueDownload(name, key, null);
 			}
 
@@ -285,7 +322,7 @@ final class CardArt
 			catch (RuntimeException e)
 			{
 				log.debug("Monster Log: could not start the card picture lookup for {}", job.name, e);
-				done(job.key);
+				gaveUp(job.key);
 			}
 		}
 	}
@@ -302,6 +339,53 @@ final class CardArt
 		}
 
 		startNext();
+	}
+
+	/**
+	 * A card's lookup ended without a picture. If the wiki has none, that is that for this session. If there was no
+	 * connection or the wiki was busy, the card is tried again after a while, if it is still being shown.
+	 */
+	private void gaveUp(String key)
+	{
+		if (troubled.remove(key) && !ready.containsKey(key))
+		{
+			int times = failures.merge(key, 1, Integer::sum);
+			int wait = retryAfterMs << Math.min(MAX_DOUBLINGS, times - 1);
+			retryAt.put(key, System.currentTimeMillis() + wait);
+			tried.remove(key);
+
+			// Redraws whatever still shows this card once the wait is over, which asks for its picture again.
+			SwingUtilities.invokeLater(() ->
+			{
+				if (stopped)
+				{
+					return;
+				}
+
+				javax.swing.Timer timer = new javax.swing.Timer(wait + 50, e ->
+				{
+					retryTimers.remove((javax.swing.Timer) e.getSource());
+					notifyWaiting(key, true);
+				});
+				timer.setRepeats(false);
+				retryTimers.add(timer);
+				timer.start();
+			});
+		}
+		else
+		{
+			waiting.remove(key);
+		}
+
+		done(key);
+	}
+
+	/** The plugin was turned off: stops the waits before retries. Call on the Swing thread. */
+	void stop()
+	{
+		stopped = true;
+		retryTimers.forEach(javax.swing.Timer::stop);
+		retryTimers.clear();
 	}
 
 	private void finish(String key, BufferedImage image, Runnable onReady)
@@ -340,6 +424,7 @@ final class CardArt
 	/** Tries the picture in the monster's info box, then the wiki's own pick for the page, then guesses at file names. */
 	private void download(String name, String key, Runnable onReady)
 	{
+		troubled.remove(key);
 		String[] files = {fileName(name, ""), fileName(name, "_chathead")};
 		Runnable guesses = () -> download(name, key, onReady, files, 0);
 
@@ -364,6 +449,7 @@ final class CardArt
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("Monster Log: card picture lookup failed for {}", name, e);
+				troubled.add(key);
 				guarded(key, guesses);
 			}
 
@@ -385,7 +471,7 @@ final class CardArt
 		catch (RuntimeException e)
 		{
 			log.debug("Monster Log: card picture lookup stopped", e);
-			done(key);
+			gaveUp(key);
 		}
 	}
 
@@ -395,6 +481,8 @@ final class CardArt
 		HttpUrl picture = null;
 		HttpUrl render = null;
 		boolean haveInfo = false;
+		// Until the wiki's answer has been read, what is missing counts as trouble, not as missing on the wiki.
+		troubled.add(key);
 
 		try (response)
 		{
@@ -412,8 +500,12 @@ final class CardArt
 				if (info != null)
 				{
 					haveInfo = true;
-					infos.put(key, info);
-					notifyWaiting(key, false);
+					learned(key, info);
+				}
+
+				if (root != null && root.has("query"))
+				{
+					troubled.remove(key);
 				}
 			}
 		}
@@ -431,6 +523,16 @@ final class CardArt
 		}
 
 		fetchBest(render, picture, name, key, onReady, guesses);
+	}
+
+	/** Facts arrived from the wiki. If the page had none of them, the card keeps what it already shows. */
+	private void learned(String key, Info info)
+	{
+		if (!info.blank())
+		{
+			infos.put(key, info);
+			notifyWaiting(key, false);
+		}
 	}
 
 	/**
@@ -501,6 +603,7 @@ final class CardArt
 			@Override
 			public void onFailure(Call call, IOException e)
 			{
+				troubled.add(key);
 				guarded(key, fallBack);
 			}
 
@@ -522,22 +625,34 @@ final class CardArt
 		{
 			ResponseBody body = response.body();
 
+			if (!response.isSuccessful())
+			{
+				troubled.add(key);
+			}
+
 			if (response.isSuccessful() && body != null)
 			{
-				JsonObject root = onlyMonsterPages(gson.fromJson(body.string(), JsonObject.class));
+				JsonObject answer = gson.fromJson(body.string(), JsonObject.class);
+
+				if (answer == null || answer.has("error"))
+				{
+					troubled.add(key);
+				}
+
+				JsonObject root = onlyMonsterPages(answer);
 				picture = pickPicture(root, name);
 				render = infoboxPicture(root);
 				Info info = pickInfo(root);
 
 				if (info != null)
 				{
-					infos.put(key, info);
-					notifyWaiting(key, false);
+					learned(key, info);
 				}
 			}
 		}
 		catch (IOException | RuntimeException e)
 		{
+			troubled.add(key);
 			log.debug("Monster Log: could not read the page search for {}", name, e);
 		}
 
@@ -786,10 +901,17 @@ final class CardArt
 
 	private void download(String name, String key, Runnable onReady, String[] files, int index)
 	{
+		if (index == 0 && troubled.contains(key) && ready.containsKey(key))
+		{
+			// Checking a saved card again, and the wiki can't be reached properly: keep the picture it has.
+			gaveUp(key);
+			return;
+		}
+
 		if (index >= files.length)
 		{
 			log.debug("Monster Log: no card picture found for {}", name);
-			done(key);
+			gaveUp(key);
 			return;
 		}
 
@@ -811,6 +933,7 @@ final class CardArt
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("Monster Log: card picture request failed for {}", name, e);
+				troubled.add(key);
 				guarded(key, orElse);
 			}
 
@@ -831,6 +954,12 @@ final class CardArt
 
 			if (!response.isSuccessful() || body == null || body.contentLength() > MAX_DOWNLOAD_BYTES)
 			{
+				// 404 means there is no such picture. Anything else that failed may work later.
+				if (!response.isSuccessful() && response.code() != 404)
+				{
+					troubled.add(key);
+				}
+
 				orElse.run();
 				return;
 			}
@@ -845,13 +974,22 @@ final class CardArt
 
 			BufferedImage small = shrink(original);
 			write(name, key, small);
+			troubled.remove(key);
+			retryAt.remove(key);
+			failures.remove(key);
 			finish(key, small, onReady);
 			done(key);
 		}
 		catch (IOException | RuntimeException e)
 		{
 			log.debug("Monster Log: could not use the card picture for {}", name, e);
-			done(key);
+
+			if (e instanceof IOException)
+			{
+				troubled.add(key);
+			}
+
+			gaveUp(key);
 		}
 	}
 
@@ -886,7 +1024,18 @@ final class CardArt
 				return null;
 			}
 
-			infos.put(key, new Info(stored.combat, stored.hitpoints, stored.maxHit, stored.examine));
+			Info info = new Info(stored.combat, stored.hitpoints, stored.maxHit, stored.examine);
+
+			if (!info.blank())
+			{
+				infos.put(key, info);
+			}
+			else if (!stored.answered)
+			{
+				// Saved while the wiki couldn't give its facts: look them up again.
+				stale.add(key);
+			}
+
 			long now = System.currentTimeMillis();
 
 			if (stored.savedAt <= 0)
@@ -920,6 +1069,7 @@ final class CardArt
 			stored.name = name;
 			stored.png = Base64.getEncoder().encodeToString(bytes.toByteArray());
 			stored.savedAt = System.currentTimeMillis();
+			stored.answered = !troubled.contains(key);
 			Info info = infos.get(key);
 
 			if (info != null)

@@ -188,8 +188,21 @@ class MonsterLogPanel extends PluginPanel
 	private final JMenuItem importItem = new JMenuItem("Import log");
 
 	// The small buttons under the Death's Monster Log button, three across, each with an icon over its name.
-	private final GridLayout smallGridLayout = new GridLayout(0, 3, 4, 4);
-	private final JPanel smallGrid = new JPanel(smallGridLayout);
+	private final JPanel smallGrid = new JPanel(new GridLayout(0, 3, 4, 4)
+	{
+		@Override
+		public void layoutContainer(java.awt.Container parent)
+		{
+			super.layoutContainer(parent);
+
+			// With the Cards button hidden, the Overview button also takes its spot. The others stay where they are.
+			if (!cardsButton.isVisible())
+			{
+				overviewButton.setSize(cardsButton.getX() + cardsButton.getWidth() - overviewButton.getX(),
+					overviewButton.getHeight());
+			}
+		}
+	});
 
 	private CardsWindow cardsWindow;
 	private MonsterLogWindow logWindow;
@@ -491,7 +504,6 @@ class MonsterLogPanel extends PluginPanel
 		bigAndSmall.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		bigAndSmall.add(logButton, BorderLayout.NORTH);
 		smallGrid.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		// All go in now so they get the game look; applyHidden() takes out a hidden one.
 		for (Object[] entry : gridButtons)
 		{
 			smallGrid.add((JButton) entry[0]);
@@ -796,17 +808,6 @@ class MonsterLogPanel extends PluginPanel
 		deathsBox.setVisible(showDeaths);
 		deathItem.setVisible(showDeaths);
 		notesItem.setVisible(!hidePostcards);
-		// Only the shown buttons go in the grid, three across.
-		smallGrid.removeAll();
-		smallGrid.add(overviewButton);
-		if (!hideCards)
-		{
-			smallGrid.add(cardsButton);
-		}
-		for (JButton button : new JButton[]{refreshButton, expandAllButton, settingsButton, moreButton})
-		{
-			smallGrid.add(button);
-		}
 		smallGrid.revalidate();
 
 		if (hideCards && cardsWindow != null)

@@ -168,6 +168,10 @@ public class MonsterLogPlugin extends Plugin
 	// Set when you click something else after Catch: from then on only that impling's own jar counts as the catch.
 	private boolean pendingJarOnly;
 	private final Map<Integer, Integer> pendingBefore = new java.util.HashMap<>();
+	// Looting several jars quickly: how many of each impling's jars were clicked and are still in the inventory, and how
+	// many have left it but whose loot hasn't arrived yet.
+	private final Map<String, Integer> jarsClicked = new TreeMap<>();
+	private final Map<String, Integer> jarsOpened = new TreeMap<>();
 
 	private ScheduledFuture<?> dueCheckFuture;
 
@@ -283,6 +287,11 @@ public class MonsterLogPlugin extends Plugin
 		if (panel != null)
 		{
 			SwingUtilities.invokeLater(panel::closeWindows);
+		}
+
+		if (cardArt != null)
+		{
+			SwingUtilities.invokeLater(cardArt::stop);
 		}
 
 		panel = null;
@@ -481,6 +490,22 @@ public class MonsterLogPlugin extends Plugin
 			return;
 		}
 
+		// Another jar clicked before the last one's loot arrived: wait for both, and keep what is known so far.
+		if (action == Action.LOOT_JAR && pendingAction == Action.LOOT_JAR && client.getTickCount() <= pendingUntilTick)
+		{
+			jarsClicked.merge(name, 1, Integer::sum);
+			pendingUntilTick = client.getTickCount() + ACTION_TICKS;
+			return;
+		}
+
+		jarsClicked.clear();
+		jarsOpened.clear();
+
+		if (action == Action.LOOT_JAR)
+		{
+			jarsClicked.put(name, 1);
+		}
+
 		pendingAction = action;
 		pendingJarOnly = false;
 		pendingName = name;
@@ -533,6 +558,13 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		Map<Integer, Integer> now = inventoryCounts();
+
+		if (pendingAction == Action.LOOT_JAR)
+		{
+			jarLootArrived(now);
+			return;
+		}
+
 		long value = 0;
 		int newJars = 0;
 		boolean gotAnything = false;
@@ -606,17 +638,89 @@ public class MonsterLogPlugin extends Plugin
 				addJars(name, jarsCaught);
 			}
 
-			// Bought jars don't count: only as many jars as the player caught give loot.
-			if (action == Action.LOOT_JAR && !useJar(name))
-			{
-				return;
-			}
-
 			if (loot)
 			{
 				recordLoot(name, gp);
 			}
 		});
+	}
+
+	/**
+	 * The inventory changed after a click on Loot. Each clicked jar that left the inventory was opened, and the new items
+	 * are its loot. When several jars were opened at once, their loot is shared evenly between them. Client thread.
+	 */
+	private void jarLootArrived(Map<Integer, Integer> now)
+	{
+		for (Map.Entry<Integer, Integer> entry : pendingBefore.entrySet())
+		{
+			int gone = entry.getValue() - now.getOrDefault(entry.getKey(), 0);
+
+			if (gone <= 0)
+			{
+				continue;
+			}
+
+			String item = NameUtil.normalize(itemManager.getItemComposition(entry.getKey()).getName());
+			String name = isFilledImplingJar(item) ? implingIn(item) : "";
+			int clicked = jarsClicked.getOrDefault(name, 0);
+			int opened = Math.min(gone, clicked);
+
+			if (opened > 0)
+			{
+				jarsOpened.merge(name, opened, Integer::sum);
+
+				if (clicked > opened)
+				{
+					jarsClicked.put(name, clicked - opened);
+				}
+				else
+				{
+					jarsClicked.remove(name);
+				}
+			}
+		}
+
+		long value = 0;
+		boolean gotAnything = false;
+
+		for (Map.Entry<Integer, Integer> entry : now.entrySet())
+		{
+			int added = entry.getValue() - pendingBefore.getOrDefault(entry.getKey(), 0);
+
+			if (added <= 0)
+			{
+				continue;
+			}
+
+			String item = NameUtil.normalize(itemManager.getItemComposition(entry.getKey()).getName());
+
+			// A jar isn't loot, and neither is the empty one some loots hand back.
+			if (!isFilledImplingJar(item) && !"Impling jar".equalsIgnoreCase(item))
+			{
+				gotAnything = true;
+				value += priceOf(entry.getKey()) * added;
+			}
+		}
+
+		pendingBefore.clear();
+		pendingBefore.putAll(now);
+
+		// Nothing opened yet, or its loot isn't here yet (for example, food was eaten): keep waiting.
+		if (jarsOpened.isEmpty() || !gotAnything)
+		{
+			return;
+		}
+
+		Map<String, Integer> opened = new TreeMap<>(jarsOpened);
+		long gp = value;
+		jarsOpened.clear();
+
+		if (jarsClicked.isEmpty())
+		{
+			pendingAction = null;
+		}
+
+		SwingUtilities.invokeLater(() -> recordJarLoot(opened, gp));
 	}
 
 	/** Item id (unnoted) to how many are in the inventory. Client thread only. */
@@ -912,21 +1016,51 @@ public class MonsterLogPlugin extends Plugin
 		}
 	}
 
-	/** Uses up one of the jars the player caught. False if none are left, so this one was bought. Call on the Swing thread. */
-	private boolean useJar(String rawName)
+	/**
+	 * Adds the loot of jars just opened (how many of each impling's). Bought jars don't count: only as many jars as the
+	 * player caught give loot, and each caught jar counts once. Call on the Swing thread.
+	 */
+	private void recordJarLoot(Map<String, Integer> opened, long gp)
 	{
-		String name = canonical(rawName);
-		Integer left = jars.get(name);
+		int total = 0;
 
-		if (left == null)
+		for (int count : opened.values())
 		{
-			log.debug("Monster Log: {} jar was not caught by the player, so its loot doesn't count", name);
-			return false;
+			total += count;
 		}
 
-		if (left > 1)
+		for (Map.Entry<String, Integer> entry : opened.entrySet())
 		{
-			jars.put(name, left - 1);
+			int caught = useJars(entry.getKey(), entry.getValue());
+			long share = gp * caught / total;
+
+			if (share > 0)
+			{
+				recordLoot(entry.getKey(), share);
+			}
+		}
+	}
+
+	/** Uses up jars the player caught, and returns how many there were, at most the number asked for. Swing thread. */
+	private int useJars(String rawName, int count)
+	{
+		String name = canonical(rawName);
+		int left = jars.getOrDefault(name, 0);
+		int used = Math.min(left, count);
+
+		if (used < count)
+		{
+			log.debug("Monster Log: {} {} jar(s) not caught by the player, so their loot doesn't count", count - used, name);
+		}
+
+		if (used == 0)
+		{
+			return 0;
+		}
+
+		if (left > used)
+		{
+			jars.put(name, left - used);
 		}
 		else
 		{
@@ -934,7 +1068,7 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		persist();
-		return true;
+		return used;
 	}
 
 	/** Adds loot value to a monster's total. Call on the Swing thread. */
@@ -1148,7 +1282,9 @@ public class MonsterLogPlugin extends Plugin
 
 		Set<String> known = new LinkedHashSet<>(knownNames);
 
-		executor.execute(() ->
+		// On the web client's own threads: the check waits for the wiki's answers, and RuneLite's shared background worker
+		// has other plugins' work to do meanwhile.
+		okHttpClient.dispatcher().executorService().execute(() ->
 		{
 			MonsterListService.RefreshOutcome outcome;
 
