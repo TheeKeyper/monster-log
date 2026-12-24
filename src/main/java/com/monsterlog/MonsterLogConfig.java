@@ -239,12 +239,32 @@ public interface MonsterLogConfig extends Config
 	@ConfigItem(
 		keyName = "showDeaths",
 		name = "Show deaths",
-		description = "Shows your deaths, and what killed you, in the side panel, the Overview and Death's Monster Log. "
+		description = "Shows your deaths, and what killed you, in the side panel, the Overview, Death's Monster Log and the tracker. "
 			+ "Deaths are still counted while this is off.",
 		position = 1,
 		section = deathsSection
 	)
 	default boolean showDeaths()
+	{
+		return true;
+	}
+
+	@ConfigSection(
+		name = "On-screen tracker",
+		description = "The line on the game screen with your progress, kills, loot and deaths",
+		position = 7
+	)
+	String trackerSection = "tracker";
+
+	@ConfigItem(
+		keyName = "showTracker",
+		name = "Show on-screen tracker",
+		description = "Shows a line above the chat box with your progress, total kills, loot value and deaths. "
+			+ "Hold Alt and drag it to move it.",
+		position = 1,
+		section = trackerSection
+	)
+	default boolean showTracker()
 	{
 		return true;
 	}

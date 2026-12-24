@@ -138,6 +138,11 @@ final class SettingsWindow extends JDialog
 			tick("showDeaths", "Show deaths",
 				"Shows your deaths, and what killed you. Deaths are still counted while this is off.", config::showDeaths)));
 		right.add(Box.createVerticalStrut(10));
+		right.add(section("On-screen tracker",
+			tick("showTracker", "Show on-screen tracker",
+				"Shows a line above the chat box with your progress, total kills, loot value and deaths. "
+					+ "Hold Alt and drag it to move it.", config::showTracker)));
+		right.add(Box.createVerticalStrut(10));
 		right.add(section("Windows",
 			tick("skipBookOpening", "Skip Monster Log book opening", "Open Death's Monster Log straight to the log, without the book opening",
 				config::skipBookOpening),

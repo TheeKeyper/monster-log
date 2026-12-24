@@ -21,6 +21,7 @@ are priced when the loot drops (with the High Alchemy value if there is no Grand
 caught the impling yourself (see What counts as a kill).
 * Counts how many times you die and works out which monster killed you (see Deaths).
 * Draws a thin colored circle on the ground under monsters/NPCs you haven't green logged yet, so you can spot new ones in game. Green logged monsters show nothing.
+* Shows a tracker above the chat box while you play, with how much of your log is done, your total kills, loot value and deaths. You can turn it off or move it (see Settings).
 * Gives you the card of every new monster/NPC you log, and points to have your cards graded (see Card collection).
 * Brings you postcards from Death with lore, updates and news about the Monster Log.
 * Keeps a separate log for each of your OSRS accounts.
@@ -28,6 +29,8 @@ caught the impling yourself (see What counts as a kill).
 ![The new entry banner](docs/new-entry-banner.png)
 
 ![Red circles under monsters you haven't logged yet](docs/ground-circles.png)
+
+![The on-screen tracker above the chat box](docs/tracker.png)
 
 
 ## Using it
@@ -182,7 +185,7 @@ points you spent on draws come back for you to spend on grading. Cards are no lo
 Click **Settings** in the side panel to change them in Monster Log's own window. They are also in RuneLite's settings
 (the wrench icon, then search for Monster Log). A change in one place shows in the other.
 
-The settings are in five sections, with one setting above them:
+The settings are in six sections, with one setting above them:
 
 * **Download updated monster list** (on by default): once a week, checks the OSRS Wiki
 for new monsters and adds them. You can turn it off. See Network use below.
@@ -220,8 +223,14 @@ When off, new postcards are still saved for you.
 
 **Deaths**
 
-* **Show deaths** (on by default): shows your deaths in the side panel, the Overview and Death's Monster Log. Deaths are
+* **Show deaths** (on by default): shows your deaths in the side panel, the Overview, Death's Monster Log and the tracker. Deaths are
 still counted while it's off.
+
+**On-screen tracker**
+
+* **Show on-screen tracker** (on by default): a line of words right above the chat box with how much of your log is done,
+your total kills, loot value and deaths. It follows the chat box when you resize the window or close the chat. Hold Alt
+and drag it to move it, or hold Alt and right-click it to put it back. Deaths are left out while **Show deaths** is off.
 
 **Windows** (only in Monster Log's own Settings window)
 

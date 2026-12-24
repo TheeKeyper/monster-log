@@ -96,6 +96,9 @@ public class MonsterLogPlugin extends Plugin
 	private MonsterLogTileOverlay tileOverlay;
 
 	@Inject
+	private MonsterLogTrackerOverlay trackerOverlay;
+
+	@Inject
 	private ItemManager itemManager;
 
 	@Inject
@@ -235,6 +238,7 @@ public class MonsterLogPlugin extends Plugin
 		clientToolbar.addNavigation(navButton);
 		overlayManager.add(overlay);
 		overlayManager.add(tileOverlay);
+		overlayManager.add(trackerOverlay);
 
 		// If the plugin is turned on while already logged in, pick up the NPCs that are already around.
 		clientThread.invokeLater(() ->
@@ -280,6 +284,8 @@ public class MonsterLogPlugin extends Plugin
 		clientToolbar.removeNavigation(navButton);
 		overlayManager.remove(overlay);
 		overlayManager.remove(tileOverlay);
+		overlayManager.remove(trackerOverlay);
+		trackerOverlay.setStats(null);
 		tileOverlay.setUnlogged(java.util.Collections.emptySet());
 		clientThread.invokeLater(tileOverlay::clearNpcs);
 		overlay.clear();
@@ -1565,6 +1571,7 @@ public class MonsterLogPlugin extends Plugin
 	{
 		awardCards();
 		updateTileMarks();
+		updateTracker();
 
 		if (panel != null)
 		{
@@ -1596,6 +1603,39 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		tileOverlay.setUnlogged(java.util.Collections.unmodifiableSet(red));
+	}
+
+	/** Gives the on-screen tracker its numbers: the same totals as the side panel and the Overview. */
+	private void updateTracker()
+	{
+		if (!loggedIn)
+		{
+			trackerOverlay.setStats(null);
+			return;
+		}
+
+		long kills = 0;
+
+		for (Integer count : killCounts.values())
+		{
+			kills += count == null ? 0 : count;
+		}
+
+		long lootSum = 0;
+
+		for (Long value : loot.values())
+		{
+			lootSum += value == null ? 0 : value;
+		}
+
+		long deathSum = unknownDeaths;
+
+		for (Integer count : deaths.values())
+		{
+			deathSum += count == null ? 0 : count;
+		}
+
+		trackerOverlay.setStats(new MonsterLogTrackerOverlay.Stats(killCounts.size(), listSize(), kills, lootSum, deathSum));
 	}
 
 	// ---- Deaths ----
