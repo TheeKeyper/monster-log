@@ -2,7 +2,7 @@
 
 The plugin comes with a starter list of every monster/NPC in the game that can be killed:
 `src/main/resources/com/monsterlog/monster-snapshot.json`. It is read every time the
-plugin starts and only ever adds names, so a newer list reaches players with the next
+plugin starts and adds its names, so a newer list reaches players with the next
 plugin update. In between, the plugin looks for new names on the OSRS Wiki itself about
 once a week (players can turn that off). Nothing is hosted anywhere else.
 
@@ -28,12 +28,14 @@ The script refuses to write a list with fewer than 500 names, so a broken run ca
 
 - Every wiki page with the Monster or NPC infobox that shows hitpoints.
 - Plus every name under `include` in `overrides.json`, even without hitpoints.
-- Minus every name under `exclude` in `overrides.json`.
+- Minus every name under `exclude` in `overrides.json`. The plugin also takes these off the lists of players who already
+  have them, unless they killed one or added it by hand. Use it for monsters that are no longer in the game.
 
 ## What is in the file
 
 - `names`: the list.
 - `excluded`: names left off on purpose, so the plugin's weekly wiki check doesn't add them back.
+- `retired`: the names under `exclude` in `overrides.json`.
 - `combat`, `hitpoints` and `maxHit`: each monster's highest numbers, in the same order as `names`
   (0 if it has none). The card collection uses them to count and sort cards whose own details
   haven't loaded yet.

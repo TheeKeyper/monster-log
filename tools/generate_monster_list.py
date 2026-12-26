@@ -14,7 +14,9 @@ What goes on the list:
   * Minus every name in overrides.json "exclude".
 The wiki's own "removed content" tags are NOT used: you decide what to
 exclude. Names left off are written to the "excluded" list in the output, so
-the plugin's own weekly wiki check doesn't add them back.
+the plugin's own weekly wiki check doesn't add them back. The names in
+overrides.json "exclude" are also written to "retired": the plugin takes those
+off players' saved lists, unless they killed one or added it by hand.
 
 The output also has three lists of numbers in the same order as the names:
 "combat", "hitpoints" and "maxHit". The card book counts and sorts cards with
@@ -163,10 +165,10 @@ def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pau
     return names, sorted(excluded, key=key), [found[n][1] if n in found else [0, 0, 0] for n in names]
 
 
-def to_json(names, excluded, facts):
+def to_json(names, excluded, facts, retired=()):
     """The file's text: one name on each line, then each list of numbers on a line of its own."""
-    text = json.dumps({"generated": datetime.date.today().isoformat(), "names": names, "excluded": excluded},
-                      ensure_ascii=False, indent=1)
+    text = json.dumps({"generated": datetime.date.today().isoformat(), "names": names, "excluded": excluded,
+                       "retired": sorted(retired, key=str.casefold)}, ensure_ascii=False, indent=1)
     for i, key in enumerate(("combat", "hitpoints", "maxHit")):
         text = text[:-2] + ",\n \"%s\": %s\n}" % (key, json.dumps([f[i] for f in facts], separators=(",", ":")))
     return text + "\n"
@@ -201,7 +203,7 @@ def main():
                              % (len(names), args.min_names, args.out))
 
         with open(args.out, "w", encoding="utf-8") as f:
-            f.write(to_json(names, excluded, facts))
+            f.write(to_json(names, excluded, facts, exclude))
 
         print("Wrote %d names to %s (%d left off: no hitpoints or in your exclude list)"
               % (len(names), args.out, len(excluded)))

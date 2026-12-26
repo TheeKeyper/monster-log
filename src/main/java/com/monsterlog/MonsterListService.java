@@ -41,7 +41,9 @@ import okhttp3.Response;
  * starter list marks "excluded" are skipped without a lookup.</li>
  * </ol>
  * Results are always merged INTO the saved list, never swapped in, so a name
- * that disappears from the sources stays until the player removes it.
+ * that disappears from the sources stays until the player removes it. The one
+ * exception is the starter list's "retired" names, which the developer took off
+ * by hand because they are no longer in the game.
  */
 @Slf4j
 @Singleton
@@ -154,6 +156,16 @@ public class MonsterListService
 	{
 		StarterList list = readSnapshot();
 		return list.excluded == null ? new LinkedHashSet<>() : cleaned(list.excluded);
+	}
+
+	/**
+	 * Monsters the developer took off the list because they are no longer in the game. They come off players' saved lists
+	 * too. Ones a player has killed or added by hand are kept by the plugin.
+	 */
+	Set<String> loadRetired()
+	{
+		StarterList list = readSnapshot();
+		return list.retired == null ? new LinkedHashSet<>() : cleaned(list.retired);
 	}
 
 	private StarterList readSnapshot()
@@ -596,6 +608,7 @@ public class MonsterListService
 		String generated;
 		Set<String> names;
 		Set<String> excluded;
+		Set<String> retired;
 		// The highest combat level, hitpoints and max hit of each name, in the same order as the names (0 if it has none).
 		int[] combat;
 		int[] hitpoints;

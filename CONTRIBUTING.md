@@ -11,7 +11,7 @@
 
 ## How the list is built
 - **Starter list:** `monster-snapshot.json`, bundled in the plugin. It is read
-  every time the plugin starts and only ever adds names. It is generated with
+  every time the plugin starts and adds its names. It is generated with
   the tools in `tools/` (see `tools/README.md`).
 - **Wiki check (optional, on by default, can be turned off in the settings):** pages using the Monster or NPC
   infobox. Only brand-new names are looked at, and a name is added only if its

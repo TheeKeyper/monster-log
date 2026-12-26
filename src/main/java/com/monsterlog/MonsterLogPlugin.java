@@ -28,10 +28,16 @@ import net.runelite.api.ItemComposition;
 import net.runelite.api.ItemContainer;
 import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
+import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
 import net.runelite.api.WorldView;
+import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.ActorDeath;
+import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.ChatMessage;
+import net.runelite.api.events.GameObjectDespawned;
+import net.runelite.api.events.GameObjectSpawned;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.HitsplatApplied;
 import net.runelite.api.events.ItemContainerChanged;
@@ -39,6 +45,7 @@ import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.gameval.NpcID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
@@ -117,6 +124,18 @@ public class MonsterLogPlugin extends Plugin
 	private com.google.gson.Gson gson;
 
 	// Everything below is only touched on the Swing thread once the plugin is running.
+
+	// The egg a Dagannoth spawn hatches from, named like its wiki page. It can't be hit, so a spawn's first kill logs it.
+	static final String DAGANNOTH_EGG = "Egg (Dagannoth)";
+	private static final String DAGANNOTH_SPAWN = "Dagannoth spawn";
+
+	// Dummies never die, so your first hit on one logs it. The ones built in a player-owned house are NPCs. The others
+	// (Varrock and so on) are objects, so a hit is worked out from the click and then your swing. Client thread only.
+	static final String DUMMY = "Dummy";
+	private static final int DUMMY_TICKS = 50;
+	private int dummyUntilTick = -1;
+	private int dummySceneX;
+	private int dummySceneY;
 
 	// Names from the starter list bundled with the plugin and from the wiki. Shared by all accounts, only ever grows.
 	private final Set<String> knownNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -206,11 +225,8 @@ public class MonsterLogPlugin extends Plugin
 		monsterListService.init(dataDirectory);
 		cardArt = new CardArt(okHttpClient, gson, executor, config::downloadCardArt, dataDirectory);
 
-		knownNames.addAll(monsterListService.loadCached());
+		loadKnownNames();
 
-		// The starter list bundled with the plugin is added every time, so a newer one
-		// reaches existing players too. It only adds; removed entries stay removed.
-		knownNames.addAll(monsterListService.loadSnapshot());
 		for (Map.Entry<String, int[]> entry : monsterListService.loadSnapshotFacts().entrySet())
 		{
 			int[] numbers = entry.getValue();
@@ -240,7 +256,7 @@ public class MonsterLogPlugin extends Plugin
 		overlayManager.add(tileOverlay);
 		overlayManager.add(trackerOverlay);
 
-		// If the plugin is turned on while already logged in, pick up the NPCs that are already around.
+		// If the plugin is turned on while already logged in, pick up the NPCs and dummies that are already around.
 		clientThread.invokeLater(() ->
 		{
 			tileOverlay.clearNpcs();
@@ -251,6 +267,8 @@ public class MonsterLogPlugin extends Plugin
 				{
 					tileOverlay.npcAdded(npc);
 				}
+
+				tileOverlay.findDummies(client.getTopLevelWorldView());
 			}
 		});
 
@@ -285,6 +303,7 @@ public class MonsterLogPlugin extends Plugin
 		overlayManager.remove(overlay);
 		overlayManager.remove(tileOverlay);
 		overlayManager.remove(trackerOverlay);
+		clientThread.invoke(trackerOverlay::putMessagesBack);
 		trackerOverlay.setStats(null);
 		tileOverlay.setUnlogged(java.util.Collections.emptySet());
 		clientThread.invokeLater(tileOverlay::clearNpcs);
@@ -324,12 +343,125 @@ public class MonsterLogPlugin extends Plugin
 	{
 		if (event.getActor() instanceof NPC && event.getHitsplat().isMine())
 		{
+			String dummy = combatDummy((NPC) event.getActor());
+
+			if (dummy != null)
+			{
+				SwingUtilities.invokeLater(() -> recordFirstHit(dummy));
+				return;
+			}
+
 			damagedByMe.add((NPC) event.getActor());
 			log.debug("Monster Log: my hit on {}", ((NPC) event.getActor()).getName());
 		}
 		else if (event.getActor() != null && event.getActor() == client.getLocalPlayer())
 		{
 			noteHitOnMe(event.getHitsplat());
+		}
+	}
+
+	/**
+	 * The entry for a dummy in a player-owned house's combat room, or null for any other NPC. Goes by id, because the game
+	 * calls the vampyre and dragon ones "Ornate undead combat dummy" too.
+	 */
+	static String combatDummy(NPC npc)
+	{
+		String name = combatDummy(npc.getId());
+
+		// In case the game shows it as another form of a different id.
+		if (name == null)
+		{
+			NPCComposition shown = npc.getTransformedComposition();
+			name = shown == null ? null : combatDummy(shown.getId());
+		}
+
+		return name;
+	}
+
+	private static String combatDummy(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.POH_COMBAT_DUMMY_NPC:
+				return "Combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UNDEADSLAYER_NPC:
+				return "Undead combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_NPC:
+				return "Ornate combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_UNDEADSLAYER_NPC:
+				return "Ornate undead combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_ETHER_NPC:
+				return "Ornate wilderness combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_KQ_NPC:
+				return "Ornate kalphite combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_KURASK_NPC:
+				return "Ornate kurask combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_VAMPIRE_NPC:
+				return "Ornate vampyre combat dummy";
+			case NpcID.POH_COMBAT_DUMMY_UPGRADED_VORKATH_NPC:
+				return "Ornate dragon combat dummy";
+			default:
+				return null;
+		}
+	}
+
+	/** Remembers a click to hit a dummy that is an object, until you click something else. */
+	private void noteDummyClick(MenuOptionClicked event, String option)
+	{
+		MenuAction type = event.getMenuAction();
+
+		if (type.name().startsWith("GAME_OBJECT_") && ("Attack".equalsIgnoreCase(option) || "Hit".equalsIgnoreCase(option))
+			&& DUMMY.equalsIgnoreCase(NameUtil.normalize(event.getMenuTarget())))
+		{
+			dummyUntilTick = client.getTickCount() + DUMMY_TICKS;
+			dummySceneX = event.getParam0();
+			dummySceneY = event.getParam1();
+		}
+		else if (type != MenuAction.CANCEL && !type.name().startsWith("RUNELITE") && !"Examine".equalsIgnoreCase(option))
+		{
+			dummyUntilTick = -1;
+		}
+	}
+
+	// Your swing at the dummy you clicked.
+	@Subscribe
+	public void onAnimationChanged(AnimationChanged event)
+	{
+		Player me = client.getLocalPlayer();
+
+		if (dummyUntilTick < 0 || me == null || event.getActor() != me || me.getAnimation() == -1)
+		{
+			return;
+		}
+
+		if (client.getTickCount() > dummyUntilTick)
+		{
+			dummyUntilTick = -1;
+			return;
+		}
+
+		LocalPoint spot = me.getLocalLocation();
+
+		// Still walking there, or fighting something on the way.
+		if (spot == null || me.getInteracting() != null || Math.abs(spot.getSceneX() - dummySceneX) > 2
+			|| Math.abs(spot.getSceneY() - dummySceneY) > 2)
+		{
+			return;
+		}
+
+		dummyUntilTick = -1;
+		SwingUtilities.invokeLater(() -> recordFirstHit(DUMMY));
+	}
+
+	// "There is nothing more you can learn from hitting a dummy.": what players above level 7 Attack are told.
+	@Subscribe
+	public void onChatMessage(ChatMessage event)
+	{
+		if ((event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM)
+			&& NameUtil.normalize(event.getMessage()).toLowerCase(Locale.ROOT).contains("learn from hitting a dummy"))
+		{
+			dummyUntilTick = -1;
+			SwingUtilities.invokeLater(() -> recordFirstHit(DUMMY));
 		}
 	}
 
@@ -353,15 +485,35 @@ public class MonsterLogPlugin extends Plugin
 		tileOverlay.npcAdded(event.getNpc());
 	}
 
+	// Dummies are objects, so their circles need the objects around the player.
+	@Subscribe
+	public void onGameObjectSpawned(GameObjectSpawned event)
+	{
+		tileOverlay.objectAdded(event.getGameObject());
+	}
+
+	@Subscribe
+	public void onGameObjectDespawned(GameObjectDespawned event)
+	{
+		tileOverlay.objectRemoved(event.getGameObject());
+	}
+
 	@Subscribe
 	public void onGameStateChanged(GameStateChanged event)
 	{
 		GameState state = event.getGameState();
 
+		// The game drops every object without saying so when it loads a new part of the map, then adds the new ones.
+		if (state == GameState.LOADING)
+		{
+			tileOverlay.clearDummies();
+		}
+
 		if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
 		{
 			damagedByMe.clear();
 			forgetHitsOnMe();
+			dummyUntilTick = -1;
 			pendingAction = null;
 			tileOverlay.clearNpcs();
 			executor.execute(storage::flushBackups);
@@ -454,6 +606,7 @@ public class MonsterLogPlugin extends Plugin
 	public void onMenuOptionClicked(MenuOptionClicked event)
 	{
 		String option = NameUtil.normalize(event.getMenuOption());
+		noteDummyClick(event, option);
 		Action action = null;
 		String name = "";
 
@@ -949,6 +1102,20 @@ public class MonsterLogPlugin extends Plugin
 		return name;
 	}
 
+	/** Logs something that can be hit but never dies. Only the first hit counts. Swing thread. */
+	private void recordFirstHit(String name)
+	{
+		if (!loggedIn)
+		{
+			loadAccount();
+		}
+
+		if (loggedIn && !killCounts.containsKey(name))
+		{
+			recordKill(name);
+		}
+	}
+
 	private void recordKill(String rawName)
 	{
 		if (!loggedIn)
@@ -1010,6 +1177,12 @@ public class MonsterLogPlugin extends Plugin
 				.build()));
 		}
 
+		// Only the first time, so one fight doesn't keep adding two kills. An egg the player removed stays removed.
+		if (DAGANNOTH_SPAWN.equalsIgnoreCase(name) && !killCounts.containsKey(DAGANNOTH_EGG)
+			&& !hidden.contains(DAGANNOTH_EGG))
+		{
+			recordKill(DAGANNOTH_EGG);
+		}
 	}
 
 	/** The player caught implings into jars: the loot from that many jars will count. Call on the Swing thread. */
@@ -1325,6 +1498,22 @@ public class MonsterLogPlugin extends Plugin
 				refreshPanel();
 			});
 		});
+	}
+
+	/** Reads the saved monster list and the starter list. */
+	private void loadKnownNames()
+	{
+		knownNames.addAll(monsterListService.loadCached());
+
+		// The starter list bundled with the plugin is added every time, so a newer one
+		// reaches existing players too. Removed entries stay removed.
+		knownNames.addAll(monsterListService.loadSnapshot());
+
+		// Monsters no longer in the game come off, except (in rebuildMaster) ones the player killed or added by hand.
+		for (String retired : monsterListService.loadRetired())
+		{
+			knownNames.remove(retired);
+		}
 	}
 
 	private void rebuildMaster()

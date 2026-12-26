@@ -8,18 +8,22 @@ import java.awt.Polygon;
 import java.awt.RenderingHints;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import javax.inject.Inject;
 import net.runelite.api.Client;
+import net.runelite.api.GameObject;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
 import net.runelite.api.Perspective;
 import net.runelite.api.Point;
+import net.runelite.api.Tile;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.ObjectID;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
 import net.runelite.client.ui.overlay.OverlayPosition;
@@ -44,6 +48,8 @@ class MonsterLogTileOverlay extends Overlay
 		new BasicStroke(1f), new BasicStroke(1.5f), new BasicStroke(2.5f), new BasicStroke(3.5f), new BasicStroke(4.5f)
 	};
 
+	private static final String DUMMY = MonsterLogPlugin.DUMMY.toLowerCase(Locale.ROOT);
+
 	private final Client client;
 	private final MonsterLogConfig config;
 
@@ -53,6 +59,9 @@ class MonsterLogTileOverlay extends Overlay
 	// NPCs around the player and their lower-case names, kept up to date from spawn and despawn events
 	// so nothing has to be looked up while drawing. Client thread only.
 	private final Map<NPC, String> nearby = new HashMap<>();
+
+	// The dummies around the player, which are objects and not NPCs. Client thread only.
+	private final Set<GameObject> dummies = new HashSet<>();
 
 	@Inject
 	MonsterLogTileOverlay(Client client, MonsterLogConfig config)
@@ -68,6 +77,13 @@ class MonsterLogTileOverlay extends Overlay
 		unlogged = names;
 	}
 
+	/** The Dagannoth eggs on Waterbirth Island: closed, hatching and hatched. */
+	private static boolean isDagannothEgg(int id)
+	{
+		return id == NpcID.DUNGEON_DAGGANOTH_EGG1 || id == NpcID.DUNGEON_DAGGANOTH_EGG2
+			|| id == NpcID.DUNGEON_DAGGANOTH_EGG3;
+	}
+
 	/** An NPC appeared or changed form (its name can change). Client thread only. */
 	void npcAdded(NPC npc)
 	{
@@ -79,6 +95,17 @@ class MonsterLogTileOverlay extends Overlay
 			return;
 		}
 
+		// The game calls these just "Egg", the same as the egg in the Tombs of Amascut. They have their own entry.
+		if (isDagannothEgg(npc.getId()))
+		{
+			name = MonsterLogPlugin.DAGANNOTH_EGG;
+		}
+		// Some dummies in a player-owned house share a name too.
+		else if (MonsterLogPlugin.combatDummy(npc) != null)
+		{
+			name = MonsterLogPlugin.combatDummy(npc);
+		}
+
 		nearby.put(npc, name.toLowerCase(Locale.ROOT));
 	}
 
@@ -88,10 +115,84 @@ class MonsterLogTileOverlay extends Overlay
 		nearby.remove(npc);
 	}
 
-	/** Forgets every NPC, for logging out, hopping or turning the plugin off. Client thread only. */
+	/** Forgets every NPC and dummy, for logging out, hopping or turning the plugin off. Client thread only. */
 	void clearNpcs()
 	{
 		nearby.clear();
+		dummies.clear();
+	}
+
+	/** The dummies you can hit. The ones in Camelot, Witchaven and the Lassar Undercity are only for show. */
+	private static boolean isDummy(int objectId)
+	{
+		switch (objectId)
+		{
+			case ObjectID.FAI_VARROCK_SWORD_DUMMY:
+			case ObjectID.SWORDDUMMY:
+			case ObjectID.BIOHAZARDDUMMY:
+			case ObjectID.PRIF_SWORDDUMMY:
+			case ObjectID.CLAN_SWORDDUMMY:
+			case ObjectID.CIVITAS_COMBAT_DUMMY:
+			case ObjectID.WARGUILD_DUMMY_ACC_UP:
+			case ObjectID.WARGUILD_DUMMY_SLASH_UP:
+			case ObjectID.WARGUILD_DUMMY_AGG_UP:
+			case ObjectID.WARGUILD_DUMMY_CONTROL_UP:
+			case ObjectID.WARGUILD_DUMMY_CRUSH_UP:
+			case ObjectID.WARGUILD_DUMMY_STAB_UP:
+			case ObjectID.WARGUILD_DUMMY_DEFEND_UP:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/** An object appeared. Only dummies are kept. Client thread only. */
+	void objectAdded(GameObject object)
+	{
+		if (object != null && isDummy(object.getId()))
+		{
+			dummies.add(object);
+		}
+	}
+
+	/** An object is gone. Client thread only. */
+	void objectRemoved(GameObject object)
+	{
+		dummies.remove(object);
+	}
+
+	/** Forgets every dummy, for when the game loads a new part of the map. Client thread only. */
+	void clearDummies()
+	{
+		dummies.clear();
+	}
+
+	/** Finds the dummies already around the player, for when the plugin is turned on in game. Client thread only. */
+	void findDummies(WorldView view)
+	{
+		if (view.getScene() == null)
+		{
+			return;
+		}
+
+		for (Tile[][] plane : view.getScene().getTiles())
+		{
+			for (Tile[] column : plane)
+			{
+				for (Tile tile : column)
+				{
+					GameObject[] objects = tile == null ? null : tile.getGameObjects();
+
+					if (objects != null)
+					{
+						for (GameObject object : objects)
+						{
+							objectAdded(object);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	@Override
@@ -99,7 +200,7 @@ class MonsterLogTileOverlay extends Overlay
 	{
 		Set<String> names = unlogged;
 
-		if (!config.markUnlogged() || names.isEmpty() || nearby.isEmpty())
+		if (!config.markUnlogged() || names.isEmpty() || nearby.isEmpty() && dummies.isEmpty())
 		{
 			return null;
 		}
@@ -132,10 +233,29 @@ class MonsterLogTileOverlay extends Overlay
 			}
 		}
 
+		if (names.contains(DUMMY))
+		{
+			for (GameObject dummy : dummies)
+			{
+				LocalPoint center = dummy.getLocalLocation();
+
+				// Only the floor you are on.
+				if (center != null && center.getWorldView() == view.getId() && dummy.getPlane() == view.getPlane())
+				{
+					drawCircle(g, center, Math.max(dummy.sizeX(), dummy.sizeY()), view, ringColor, fillColor);
+				}
+			}
+		}
+
 		return null;
 	}
 
-	/** Duke the dog in Varrock and the four Lost City adventurers in Lumbridge Swamp. */
+	/**
+	 * Duke the dog in Varrock, the four Lost City adventurers in Lumbridge Swamp, Derwen the elf shopkeeper in
+	 * Prifddinas, Halla the clothes shop owner under Miscellania, Jeff the child at Musa Point, Jeff the
+	 * Mahogany Homes client in Varrock, Ragnar at the Mountain Camp, Lensa in Jatizso, Thora under Miscellania,
+	 * Tarik in Sophanem, Berry at the Woodcutting Guild and the maniacal monkeys you trap with Hunter.
+	 */
 	private static boolean isLookAlike(int id)
 	{
 		switch (id)
@@ -145,6 +265,21 @@ class MonsterLogTileOverlay extends Overlay
 			case NpcID.WARRIORADVENTURERPG:
 			case NpcID.MONKADVENTURERPG:
 			case NpcID.WIZARDADVENTUTERPG:
+			case NpcID.PRIF_FOODSTORE:
+			case NpcID.ROYAL_CLOTHESHOP_OWNER:
+			case NpcID.GUB_MUSA_CHILD_3:
+			case NpcID.CON_CONTRACT_CLIENT_2:
+			case NpcID.MDAUGHTER_RAGNAR:
+			case NpcID.FRISD_IZSO_VIKING_WOMAN2:
+			case NpcID.ROYAL_CITIZEN_WOMAN2:
+			case NpcID.NTK_TARIK:
+			case NpcID.NTK_TARIK_NOSPOTS:
+			case NpcID.WCGUILD_GUARD:
+			case NpcID.HUNTING_MONKEY:
+			case NpcID.HUNTING_MONKEY_INVISIBLE:
+			case NpcID.HUNTING_MONKEY_SANS_TAIL_1:
+			case NpcID.HUNTING_MONKEY_SANS_TAIL_2:
+			case NpcID.HUNTING_MONKEY_SANS_TAIL_3:
 				return true;
 			default:
 				return false;
@@ -181,15 +316,22 @@ class MonsterLogTileOverlay extends Overlay
 		}
 
 		// Friendly NPCs that only share a name with a monster on the list, unless the game makes them attackable.
-		if (isLookAlike(npc.getId()) && !hasAttackOption(composition))
+		// Some change form (Jeff the child, Tarik), so the form being shown is checked too.
+		if ((isLookAlike(npc.getId()) || isLookAlike(composition.getId())) && !hasAttackOption(composition))
 		{
 			return;
 		}
 
+		drawCircle(g, center, composition.getSize(), view, ringColor, fillColor);
+	}
+
+	/** Draws a circle on the ground around the middle of something that is this many tiles wide. */
+	private void drawCircle(Graphics2D g, LocalPoint center, int size, WorldView view, Color ringColor, Color fillColor)
+	{
 		int plane = view.getPlane();
 
 		// A little smaller than the monster's tiles, so neighbouring circles don't touch.
-		double radius = composition.getSize() * Perspective.LOCAL_TILE_SIZE * 0.45;
+		double radius = size * Perspective.LOCAL_TILE_SIZE * 0.45;
 		Polygon ring = new Polygon();
 
 		for (int i = 0; i < POINTS; i++)

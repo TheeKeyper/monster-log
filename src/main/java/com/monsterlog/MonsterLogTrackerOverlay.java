@@ -12,6 +12,7 @@ import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.api.widgets.WidgetPositionMode;
 import net.runelite.client.ui.FontManager;
 import net.runelite.client.ui.overlay.Overlay;
 import net.runelite.client.ui.overlay.OverlayLayer;
@@ -21,6 +22,9 @@ import net.runelite.client.ui.overlay.OverlayPosition;
  * One line of words that stays on the game screen with your progress, kills, loot and deaths. It sits right on top of the
  * chat box, on the left, and follows it when the window changes size or the chat is closed. Hold Alt and drag to move it,
  * or Alt and right-click to put it back.
+ *
+ * <p>With split private chat on, the game shows private messages in that same spot, so while the line is there they are
+ * moved up to sit above it.
  */
 class MonsterLogTrackerOverlay extends Overlay
 {
@@ -30,6 +34,8 @@ class MonsterLogTrackerOverlay extends Overlay
 	private static final int WIDTH = 519;
 	private static final int HEIGHT = 18;
 	private static final int EDGE = 8;
+	// The game shows up to 5 private messages, 13 pixels each, starting 4 pixels above the chat box.
+	private static final int MESSAGES_HEIGHT = 5 * 13 + 4;
 	// Between a name and its number, and between one pair and the next.
 	private static final int NAME_GAP = 6;
 	private static final int PAIR_GAP = 14;
@@ -45,6 +51,12 @@ class MonsterLogTrackerOverlay extends Overlay
 	private Stats imageStats;
 	private boolean imageDeaths;
 	private int imageRoom;
+
+	// The game's private message area while it is moved up, where it was, and where it was put. Client thread only.
+	private Widget messages;
+	private int messagesFrom;
+	private int messagesTo;
+	private int messagesUp;
 
 	@Inject
 	MonsterLogTrackerOverlay(Client client, MonsterLogConfig config)
@@ -68,26 +80,39 @@ class MonsterLogTrackerOverlay extends Overlay
 
 		if (now == null || !config.showTracker())
 		{
+			putMessagesBack();
 			return null;
 		}
 
 		boolean resized = client.isResized();
 		int width = resized ? WIDTH : client.getViewportWidth();
+		Rectangle spot = aboveChatBox(resized);
+		Rectangle bounds = getBounds();
 
 		// Unless the player has moved it, it goes on top of the chat box.
 		if (getPreferredLocation() == null)
 		{
-			Rectangle spot = aboveChatBox(resized);
-
 			if (spot == null)
 			{
+				putMessagesBack();
 				return null;
 			}
 
-			Rectangle bounds = getBounds();
 			g.translate(spot.x - bounds.x, spot.y - bounds.y);
 			bounds.setLocation(spot.x, spot.y);
 			width = spot.width;
+		}
+
+		// Wherever the line is, private messages go above it if they would run through it.
+		int up = spot == null ? 0 : spot.y + HEIGHT - bounds.y;
+
+		if (up > 0 && up < MESSAGES_HEIGHT + HEIGHT && bounds.x < spot.x + spot.width && bounds.x + bounds.width >= spot.x)
+		{
+			moveMessagesUp(resized, up);
+		}
+		else
+		{
+			putMessagesBack();
 		}
 
 		boolean showDeaths = config.showDeaths();
@@ -102,6 +127,61 @@ class MonsterLogTrackerOverlay extends Overlay
 
 		g.drawImage(image, 0, 0, null);
 		return new Dimension(image.getWidth(), HEIGHT);
+	}
+
+	/**
+	 * Moves the game's private messages up by this many pixels. Called every frame, because the game makes a new
+	 * message area, or puts it back, when the layout changes.
+	 */
+	private void moveMessagesUp(boolean resized, int up)
+	{
+		int id = !resized ? InterfaceID.Toplevel.PM_CONTAINER
+			: client.getTopLevelInterfaceId() == InterfaceID.TOPLEVEL_PRE_EOC ? InterfaceID.ToplevelPreEoc.PM_CONTAINER
+			: InterfaceID.ToplevelOsrsStretch.PM_CONTAINER;
+		Widget area = client.getWidget(id);
+
+		// Already there, unless the line has been dragged to a new spot since.
+		if (area != null && area == messages && up == messagesUp && area.getOriginalY() == messagesTo)
+		{
+			return;
+		}
+
+		putMessagesBack();
+
+		if (area == null)
+		{
+			return;
+		}
+
+		int mode = area.getYPositionMode();
+
+		// Measured from the bottom, up is more. Otherwise up is less.
+		if (mode != WidgetPositionMode.ABSOLUTE_BOTTOM && mode != WidgetPositionMode.ABSOLUTE_TOP
+			&& mode != WidgetPositionMode.ABSOLUTE_CENTER)
+		{
+			return;
+		}
+
+		messages = area;
+		messagesFrom = area.getOriginalY();
+		messagesTo = mode == WidgetPositionMode.ABSOLUTE_BOTTOM ? messagesFrom + up : messagesFrom - up;
+		messagesUp = up;
+		area.setOriginalY(messagesTo);
+		area.revalidate();
+	}
+
+	/** Puts the game's private messages back where they were. Client thread only. */
+	void putMessagesBack()
+	{
+		Widget area = messages;
+		messages = null;
+
+		// If the game has moved it since, it is already where the game wants it.
+		if (area != null && area.getOriginalY() == messagesTo)
+		{
+			area.setOriginalY(messagesFrom);
+			area.revalidate();
+		}
 	}
 
 	/** Where the line goes to sit on top of the chat box, or null while there is no chat box on screen. */
@@ -125,12 +205,12 @@ class MonsterLogTrackerOverlay extends Overlay
 		}
 
 		int top = chat.y;
-		Widget messages = client.getWidget(InterfaceID.Chatbox.CHATAREA);
+		Widget lines = client.getWidget(InterfaceID.Chatbox.CHATAREA);
 
 		// With the chat closed only its row of buttons is left, so the line drops down onto them.
-		if (messages != null && messages.isSelfHidden())
+		if (lines != null && lines.isSelfHidden())
 		{
-			top += messages.getBounds().height;
+			top += lines.getBounds().height;
 		}
 
 		int x = chat.x;

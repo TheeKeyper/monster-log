@@ -421,10 +421,25 @@ final class CardArt
 		return Character.toUpperCase(clean.charAt(0)) + clean.substring(1) + suffix + ".png";
 	}
 
-	/** Tries the picture in the monster's info box, then the wiki's own pick for the page, then guesses at file names. */
 	private void download(String name, String key, Runnable onReady)
 	{
 		troubled.remove(key);
+		String lower = name.toLowerCase(Locale.ROOT);
+
+		// All the ornate combat dummies share one wiki page, so each one's own picture is asked for by its file name.
+		if (lower.startsWith("ornate ") && lower.endsWith("combat dummy"))
+		{
+			HttpUrl own = IMAGE_BASE.newBuilder().addPathSegment(fileName(name, "_built")).build();
+			fetch(own, name, key, onReady, () -> lookUp(name, key, onReady));
+			return;
+		}
+
+		lookUp(name, key, onReady);
+	}
+
+	/** Tries the picture in the monster's info box, then the wiki's own pick for the page, then guesses at file names. */
+	private void lookUp(String name, String key, Runnable onReady)
+	{
 		String[] files = {fileName(name, ""), fileName(name, "_chathead")};
 		Runnable guesses = () -> download(name, key, onReady, files, 0);
 
