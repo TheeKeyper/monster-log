@@ -30,6 +30,7 @@ import java.util.function.BiFunction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -87,10 +88,10 @@ final class OverviewWindow extends JDialog
 	private int fittedHeight;
 
 	// The done / to do / total kills / deaths boxes. Deaths is left out while the Show deaths setting is off.
-	private final JPanel doneCard = numberCard(doneNumber, "Done");
-	private final JPanel todoCard = numberCard(todoNumber, "To do");
-	private final JPanel killsCard = numberCard(killsNumber, "Total kills");
-	private final JPanel deathsCard = numberCard(deathsNumber, "Deaths");
+	private final JPanel doneCard = numberCard(doneNumber, "Done", PixelIcon.CHECK);
+	private final JPanel todoCard = numberCard(todoNumber, "To do", PixelIcon.CROSS);
+	private final JPanel killsCard = numberCard(killsNumber, "Total kills", PixelIcon.SWORD);
+	private final JPanel deathsCard = numberCard(deathsNumber, "Deaths", PixelIcon.SKULL);
 	private final JPanel numberBoxes = new JPanel();
 	private boolean deathsShown = true;
 	// Opens the box for editing a death count: the monster's name (null for Unknown) and the window to show it over.
@@ -112,10 +113,10 @@ final class OverviewWindow extends JDialog
 
 		JPanel content = new Content();
 		content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-		content.setBorder(BorderFactory.createEmptyBorder(14, 16, 16, 16));
+		content.setBorder(BorderFactory.createEmptyBorder(12, 16, 16, 16));
 
 		content.add(header());
-		content.add(Box.createVerticalStrut(12));
+		content.add(Box.createVerticalStrut(13));
 		content.add(progressCard());
 		content.add(Box.createVerticalStrut(8));
 		content.add(numbersRow());
@@ -297,25 +298,12 @@ final class OverviewWindow extends JDialog
 		return inner;
 	}
 
-	private JPanel header()
+	private static TitleBar header()
 	{
-		JPanel row = new JPanel(new BorderLayout(10, 0));
-		row.setOpaque(false);
-		row.setAlignmentX(LEFT_ALIGNMENT);
-
-		JLabel logo = new JLabel();
-		// The globe from the Overview button, in the corner.
-		logo.setIcon(MonsterLogPanel.globeIcon(2));
-
-		JPanel words = new JPanel(new BorderLayout());
-		words.setOpaque(false);
-		words.add(label("Death's Monster Log", 32f, Font.BOLD, OsrsStyle.ORANGE), BorderLayout.CENTER);
-		words.add(label("Overview", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.SOUTH);
-
-		row.add(logo, BorderLayout.WEST);
-		row.add(words, BorderLayout.CENTER);
-		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
-		return row;
+		TitleBar bar = new TitleBar("Overview", 32f, "Death's Monster Log", 34);
+		bar.setAlignmentX(LEFT_ALIGNMENT);
+		bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, bar.getPreferredSize().height));
+		return bar;
 	}
 
 	private JPanel progressCard()
@@ -348,7 +336,7 @@ final class OverviewWindow extends JDialog
 
 		JPanel big = new JPanel(new BorderLayout());
 		big.setOpaque(false);
-		big.add(label("Monsters done", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.NORTH);
+		big.add(label("Monsters and NPCs done", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.NORTH);
 		big.add(percentLabel, BorderLayout.WEST);
 		JPanel countWrap = new JPanel(new BorderLayout());
 		countWrap.setOpaque(false);
@@ -381,11 +369,13 @@ final class OverviewWindow extends JDialog
 		return row;
 	}
 
-	private static JPanel numberCard(JLabel number, String caption)
+	private static JPanel numberCard(JLabel number, String caption, Icon icon)
 	{
 		JPanel p = new JPanel(new java.awt.GridLayout(0, 1, 0, 4));
 		number.setHorizontalAlignment(SwingConstants.CENTER);
 		JLabel c = label(caption, 16f, Font.PLAIN, OsrsStyle.TEXT);
+		c.setIcon(icon);
+		c.setIconTextGap(6);
 		c.setHorizontalAlignment(SwingConstants.CENTER);
 		p.add(number);
 		p.add(c);
@@ -422,7 +412,10 @@ final class OverviewWindow extends JDialog
 	private JPanel lootCard()
 	{
 		JPanel inner = new JPanel(new BorderLayout(0, 2));
-		inner.add(label("Total loot value", 16f, Font.PLAIN, OsrsStyle.TEXT), BorderLayout.NORTH);
+		JLabel caption = label("Total loot value", 16f, Font.PLAIN, OsrsStyle.TEXT);
+		caption.setIcon(PixelIcon.COINS);
+		caption.setIconTextGap(6);
+		inner.add(caption, BorderLayout.NORTH);
 		JPanel line = new JPanel(new BorderLayout());
 		line.setOpaque(false);
 		line.add(lootNumber, BorderLayout.WEST);
@@ -480,17 +473,12 @@ final class OverviewWindow extends JDialog
 		}
 
 		long lootSum = 0;
-		int lootMonsters = 0;
 
 		if (loot != null)
 		{
 			for (Long value : loot.values())
 			{
-				if (value != null && value > 0)
-				{
-					lootSum += value;
-					lootMonsters++;
-				}
+				lootSum += value == null ? 0 : Math.max(0, value);
 			}
 		}
 
@@ -498,7 +486,7 @@ final class OverviewWindow extends JDialog
 		todoNumber.setText(nf.format(Math.max(0, total - done)));
 		killsNumber.setText(nf.format(sum));
 		lootNumber.setText(MonsterLogPanel.gp(lootSum));
-		lootFrom.setText("from " + nf.format(lootMonsters) + (lootMonsters == 1 ? " monster" : " monsters"));
+		lootFrom.setText("from " + nf.format(sum) + (sum == 1 ? " kill" : " kills"));
 
 		int deathSum = Math.max(0, unknownDeaths);
 

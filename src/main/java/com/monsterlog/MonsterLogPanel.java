@@ -78,6 +78,9 @@ class MonsterLogPanel extends PluginPanel
 	static final String SORT_RECENT = "Sort: Recent";
 	static final int RECENT_COUNT = 20;
 
+	// Where players can tell the developer about a problem.
+	static final String ISSUES_PAGE = "https://github.com/TheeKeyper/monster-log/issues";
+
 	private static final String OTHER = "Other";
 
 	// A to Z, then Other (names that don't start with a letter).
@@ -186,6 +189,7 @@ class MonsterLogPanel extends PluginPanel
 	private final JMenuItem addItem = new JMenuItem("Add monster");
 	private final JMenuItem exportItem = new JMenuItem("Export log");
 	private final JMenuItem importItem = new JMenuItem("Import log");
+	private final JMenuItem reportItem = new JMenuItem("Report a problem");
 
 	// The small buttons under the Death's Monster Log button, three across, each with an icon over its name.
 	private final JPanel smallGrid = new JPanel(new GridLayout(0, 3, 4, 4)
@@ -194,6 +198,16 @@ class MonsterLogPanel extends PluginPanel
 		public void layoutContainer(java.awt.Container parent)
 		{
 			super.layoutContainer(parent);
+
+			// Three buttons rarely split the width evenly. The outer ones take the dots left over, so both edges line up
+			// with everything above and below.
+			for (Component button : parent.getComponents())
+			{
+				int left = button.getX() <= 2 ? 0 : button.getX();
+				int right = button.getX() + button.getWidth();
+				right = right >= parent.getWidth() - 2 ? parent.getWidth() : right;
+				button.setBounds(left, button.getY(), right - left, button.getHeight());
+			}
 
 			// With the Cards button hidden, the Overview button also takes its spot. The others stay where they are.
 			if (!cardsButton.isVisible())
@@ -235,42 +249,58 @@ class MonsterLogPanel extends PluginPanel
 	private Map<String, Integer> deaths = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	private int unknownDeaths;
 
-	/** The globe on a stand from the Overview button, drawn whole pixels bigger (scale 2 is 48 by 48) so it stays sharp. */
-	static ImageIcon globeIcon(int scale)
+	/**
+	 * The top of the panel: the book, the name on two lines beside it, and the tagline under them. The book lines up with
+	 * the start of the tagline and the name with the end of it.
+	 */
+	private static final class PanelTitle extends javax.swing.JComponent
 	{
-		java.awt.image.BufferedImage img = ImageUtil.loadImageResource(MonsterLogPanel.class, "monsterlog_btn_globe.png");
-		java.awt.image.BufferedImage big = new java.awt.image.BufferedImage(img.getWidth() * scale, img.getHeight() * scale,
-			java.awt.image.BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = big.createGraphics();
-		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-		g.drawImage(img, 0, 0, big.getWidth(), big.getHeight(), null);
-		g.dispose();
-		return new ImageIcon(big);
-	}
+		private static final int TOP = 12;
+		private static final int BOOK_WIDTH = 36;
+		private static final int BOOK_HEIGHT = 44;
+		private static final int HEIGHT = 89;
 
-	/** The logo picture shrunk smoothly to the size wanted (the file is bigger so it stays sharp). */
-	static ImageIcon logoIcon(int w, int h)
-	{
-		java.awt.image.BufferedImage img = ImageUtil.loadImageResource(MonsterLogPanel.class, "monsterlog_logo.png");
+		// The logo drawn by hand at this size. The big logo picture gets blurry when it is shrunk this much.
+		private final ImageIcon book = new ImageIcon(ImageUtil.loadImageResource(MonsterLogPanel.class, "monsterlog_logo_small.png"));
 
-		// Shrink in halves while the picture is much bigger than wanted, so the last step stays smooth.
-		while (img.getWidth() >= w * 2 && img.getHeight() >= h * 2)
+		@Override
+		public Dimension getPreferredSize()
 		{
-			img = resized(img, img.getWidth() / 2, img.getHeight() / 2);
+			return new Dimension(TitleBar.taglineWidth(getFontMetrics(TitleBar.taglineFont())) + 1, HEIGHT);
 		}
 
-		return new ImageIcon(resized(img, w, h));
-	}
+		@Override
+		protected void paintComponent(Graphics graphics)
+		{
+			Graphics2D g = (Graphics2D) graphics.create();
+			// No smoothing: this font is made of squares, and smoothing smudges its edges at the name's size.
+			g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF);
+			Font small = TitleBar.taglineFont();
+			int width = TitleBar.taglineWidth(getFontMetrics(small));
+			int left = Math.max(0, (getWidth() - width) / 2);
+			book.paintIcon(this, g, left, TOP);
 
-	private static java.awt.image.BufferedImage resized(java.awt.image.BufferedImage src, int w, int h)
-	{
-		java.awt.image.BufferedImage out = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = out.createGraphics();
-		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-		g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-		g.drawImage(src, 0, 0, w, h, null);
-		g.dispose();
-		return out;
+			// The biggest size that leaves a gap beside the book.
+			float size = 26f;
+			Font big = small.deriveFont(Font.BOLD, size);
+
+			while (size > 16f && getFontMetrics(big).stringWidth("Monster Log") > width - BOOK_WIDTH - 8)
+			{
+				size--;
+				big = small.deriveFont(Font.BOLD, size);
+			}
+
+			int x = left + width - getFontMetrics(big).stringWidth("Monster Log");
+			g.setFont(big);
+			g.setColor(OsrsStyle.ORANGE);
+			g.drawString("Death's", x, TitleBar.centered(g, TOP + 10));
+			g.drawString("Monster Log", x, TitleBar.centered(g, TOP + 31));
+
+			g.setFont(small);
+			// One dot to the left, so its first letter starts right under the edge of the book.
+			TitleBar.paintTagline(g, left - 1, TitleBar.centered(g, TOP + BOOK_HEIGHT + 16));
+			g.dispose();
+		}
 	}
 
 	MonsterLogPanel(MonsterLogPlugin plugin)
@@ -370,6 +400,8 @@ class MonsterLogPanel extends PluginPanel
 		exportItem.addActionListener(e -> promptExport());
 		importItem.setToolTipText("Merge a backup file into your log. Nothing is removed.");
 		importItem.addActionListener(e -> promptImport());
+		reportItem.setToolTipText("Opens Monster Log's page on GitHub in your web browser");
+		reportItem.addActionListener(e -> LinkBrowser.browse(ISSUES_PAGE));
 		notesItem.setToolTipText("Postcards from Death");
 		notesItem.addActionListener(e -> showNotes());
 		guideItem.setToolTipText("How to use Monster Log, and some tips");
@@ -379,8 +411,9 @@ class MonsterLogPanel extends PluginPanel
 		moreMenu.add(addItem);
 		moreMenu.add(exportItem);
 		moreMenu.add(importItem);
+		moreMenu.add(reportItem);
 
-		moreButton.setToolTipText("Postcards from Death, the Quick Guide, add a monster, export or import your log");
+		moreButton.setToolTipText("Postcards from Death, the Quick Guide, add a monster, export or import your log, or report a problem");
 		// Clicking More... while its list is open closes the list. That click closes the list before the button
 		// hears it, so the button notes the list just closed and doesn't open it again.
 		moreMenu.addPopupMenuListener(new PopupMenuListener()
@@ -500,7 +533,7 @@ class MonsterLogPanel extends PluginPanel
 
 		// Death's Monster Log, then the grid: Overview, Cards, Refresh, then Expand all, Settings, More...
 		// Postcards, the Quick Guide and Add monster are under More...
-		JPanel bigAndSmall = new JPanel(new BorderLayout(0, 6));
+		JPanel bigAndSmall = new JPanel(new BorderLayout(0, 4));
 		bigAndSmall.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		bigAndSmall.add(logButton, BorderLayout.NORTH);
 		smallGrid.setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -510,17 +543,14 @@ class MonsterLogPanel extends PluginPanel
 		}
 		bigAndSmall.add(smallGrid, BorderLayout.CENTER);
 
-		JPanel buttons = new JPanel(new BorderLayout(0, 6));
+		// With the header's own gap, 10 dots between the buttons and the search box, like the other groups.
+		JPanel buttons = new JPanel(new BorderLayout(0, 5));
 		buttons.setBackground(ColorScheme.DARK_GRAY_COLOR);
 		buttons.add(bigAndSmall, BorderLayout.NORTH);
 
-		JPanel south = new JPanel(new BorderLayout(0, 6));
-		south.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		south.add(buttons, BorderLayout.NORTH);
-
 		JPanel summaryBox = new JPanel(new BorderLayout(0, 4));
 		summaryBox.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		summaryBox.setBorder(BorderFactory.createEmptyBorder(0, 0, 6, 0));
+		summaryBox.setBorder(BorderFactory.createEmptyBorder(0, 0, 5, 0));
 		summaryBox.add(summaryBar, BorderLayout.CENTER);
 		JPanel lootAndDeaths = new JPanel(new BorderLayout(4, 0));
 		lootAndDeaths.setOpaque(false);
@@ -528,50 +558,11 @@ class MonsterLogPanel extends PluginPanel
 		lootAndDeaths.add(deathsBox, BorderLayout.EAST);
 		summaryBox.add(lootAndDeaths, BorderLayout.SOUTH);
 
-		// The plugin's book logo centered on top, the name on one line under it, and a gold line under that.
-		JLabel titleLabel = new JLabel("Death's Monster Log", SwingConstants.CENTER)
-		{
-			@Override
-			public java.awt.Dimension getPreferredSize()
-			{
-				java.awt.Dimension d = super.getPreferredSize();
-				return new java.awt.Dimension(d.width, getFontMetrics(getFont().deriveFont(Font.BOLD, 24f)).getHeight() + 6);
-			}
-
-			@Override
-			protected void paintComponent(Graphics g)
-			{
-				Graphics2D g2 = (Graphics2D) g.create();
-				g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-				Font font = getFont().deriveFont(Font.BOLD, 24f);
-				FontMetrics metrics = getFontMetrics(font);
-
-				// One line: the bigger size if it fits, the sharp small size if not.
-				if (metrics.stringWidth(getText()) > getWidth() - 4)
-				{
-					font = font.deriveFont(16f);
-					metrics = getFontMetrics(font);
-				}
-
-				g2.setFont(font);
-				g2.setColor(getForeground());
-				int x = (getWidth() - metrics.stringWidth(getText())) / 2;
-				int y = (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent();
-				g2.drawString(getText(), x, y);
-				g2.dispose();
-			}
-		};
-		titleLabel.setForeground(OsrsStyle.ORANGE);
-		titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD, 24f));
-		JLabel logoLabel = new JLabel();
-		logoLabel.setHorizontalAlignment(SwingConstants.CENTER);
-		// Some room above the book and a gap between the book and the name.
-		logoLabel.setBorder(BorderFactory.createEmptyBorder(10, 0, 10, 0));
-		logoLabel.setIcon(logoIcon(58, 72));
-
-		logoLabel.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-		logoLabel.setToolTipText("Click for your overview");
-		logoLabel.addMouseListener(new MouseAdapter()
+		// The book with the plugin's name beside it and the tagline under both. Clicking it opens the overview.
+		PanelTitle title = new PanelTitle();
+		title.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+		title.setToolTipText("Click for your overview");
+		title.addMouseListener(new MouseAdapter()
 		{
 			@Override
 			public void mouseClicked(MouseEvent e)
@@ -579,56 +570,15 @@ class MonsterLogPanel extends PluginPanel
 				showOverview();
 			}
 		});
-
-		// The name opens the overview too, the same as the logo.
-		titleLabel.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
-		titleLabel.setToolTipText("Click for your overview");
-		titleLabel.addMouseListener(new MouseAdapter()
-		{
-			@Override
-			public void mouseClicked(MouseEvent e)
-			{
-				showOverview();
-			}
-		});
-
-		JPanel titleRow = new JPanel(new BorderLayout(4, 0));
-		titleRow.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		titleRow.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
-		titleRow.add(logoLabel, BorderLayout.NORTH);
-		// What the plugin is, under its name.
-		JLabel tagline = new JLabel("<html><center>A collection log for every killable<br>monster and NPC in OSRS</center></html>",
-			SwingConstants.CENTER);
-		tagline.setForeground(OsrsStyle.TEXT);
-		tagline.setFont(tagline.getFont().deriveFont(Font.PLAIN, 16f));
-		JPanel titleAndTagline = new JPanel(new BorderLayout(0, 2));
-		titleAndTagline.setOpaque(false);
-		titleAndTagline.add(titleLabel, BorderLayout.NORTH);
-		titleAndTagline.add(tagline, BorderLayout.CENTER);
-		titleRow.add(titleAndTagline, BorderLayout.CENTER);
-
-		// A thin gold line between the name and the progress.
-		JPanel goldLine = new JPanel()
-		{
-			@Override
-			protected void paintComponent(Graphics g)
-			{
-				g.setColor(new Color(214, 170, 70));
-				g.fillRect(24, 3, Math.max(0, getWidth() - 48), 1);
-			}
-		};
-		goldLine.setOpaque(false);
-		goldLine.setPreferredSize(new java.awt.Dimension(10, 8));
-		titleRow.add(goldLine, BorderLayout.SOUTH);
 
 		JPanel top = new JPanel(new BorderLayout());
 		top.setBackground(ColorScheme.DARK_GRAY_COLOR);
-		top.add(titleRow, BorderLayout.NORTH);
+		top.add(title, BorderLayout.NORTH);
 		top.add(summaryBox, BorderLayout.CENTER);
 
 		// The search box and the two filter boxes sit under the buttons and the Quick Guide, right above the list.
 		header.add(top, BorderLayout.NORTH);
-		header.add(south, BorderLayout.CENTER);
+		header.add(buttons, BorderLayout.CENTER);
 		header.add(filters, BorderLayout.SOUTH);
 
 		toggleKilledItem.addActionListener(e ->

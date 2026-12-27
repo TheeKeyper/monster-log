@@ -1,5 +1,7 @@
 # Monster Log
 
+*Death keeps count, so should you*
+
 A collection-log-style checklist of every killable monster and NPC in Old School RuneScape. Every name on the list starts out red. When you kill a monster/NPC, the name turns green and tracks how many of each you've killed. Things you can't kill (shopkeepers, some quest NPCs, etc.) aren't on the list. It's called **Monster Log** when you search for it in RuneLite, and **Death's Monster Log** in game.
 
 ![The Monster Log side panel](docs/side-panel.png)
@@ -42,7 +44,7 @@ A collection-log-style checklist of every killable monster and NPC in Old School
 
 * **Refresh:** checks for new monsters right away.
 * **Settings:** opens a window with all of Monster Log's settings.
-* **More...:** opens a menu with Death's Postcards, Quick Guide and Tips, Add monster (for adding something that isn't on the list), Export log and Import log.
+* **More...:** opens a menu with Death's Postcards, Quick Guide and Tips, Add monster (for adding something that isn't on the list), Export log, Import log and Report a problem (opens the plugin's GitHub page in your browser).
 
 ## What counts as a kill
 

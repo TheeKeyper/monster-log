@@ -43,7 +43,6 @@ import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
-import javax.swing.SwingConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
@@ -230,19 +229,13 @@ final class MonsterLogWindow extends JDialog
 		JPanel content = new OsrsStyle.StonePanel(new BorderLayout(0, 10));
 		content.setBorder(BorderFactory.createEmptyBorder(10, 16, 14, 16));
 
-		// The title in the middle with the X on the right, like the game's collection log.
-		JLabel title = new JLabel("Death's Monster Log", SwingConstants.CENTER);
-		title.setForeground(OsrsStyle.ORANGE);
-		title.setFont(title.getFont().deriveFont(Font.BOLD, 28f));
+		// The title and the tagline on the left, over the A to Z tab, with the X on the right.
+		TitleBar title = new TitleBar("Death's Monster Log", 28f, null, 23);
 		CloseButton close = new CloseButton();
 		close.addActionListener(e -> dispose());
 		JPanel titleRow = new JPanel(new BorderLayout());
 		titleRow.setOpaque(false);
-		// A spacer as wide as the X keeps the title in the middle.
-		JPanel spacer = new JPanel();
-		spacer.setOpaque(false);
-		spacer.setPreferredSize(close.getPreferredSize());
-		titleRow.add(spacer, BorderLayout.WEST);
+		titleRow.setBorder(BorderFactory.createEmptyBorder(0, 3, 0, 0));
 		titleRow.add(title, BorderLayout.CENTER);
 		titleRow.add(close, BorderLayout.EAST);
 
@@ -1587,8 +1580,9 @@ final class MonsterLogWindow extends JDialog
 
 	/**
 	 * Fits a monster picture inside a w by h space, showing as much of the monster as fits well. Thin bits at the
-	 * very top, such as a staff tip, are skipped so it starts at the head. A monster much taller than it is wide is
-	 * cut off from the bottom up, only as far as needed.
+	 * very top, such as a staff tip, are skipped so it starts at the head, unless the monster is wider than it is tall:
+	 * then they are more likely a fin or a wing, and it shows whole. A monster much taller than it is wide is cut off
+	 * from the bottom up, only as far as needed.
 	 */
 	static BufferedImage fitPicture(BufferedImage src, int w, int h)
 	{
@@ -1600,6 +1594,8 @@ final class MonsterLogWindow extends JDialog
 		int top = -1;
 		int bottom = -1;
 		int widest = 0;
+		int leftmost = sw;
+		int rightmost = -1;
 
 		for (int y = 0; y < sh; y++)
 		{
@@ -1619,6 +1615,8 @@ final class MonsterLogWindow extends JDialog
 			}
 
 			widest = Math.max(widest, rowWidth[y]);
+			leftmost = Math.min(leftmost, rowLeft[y]);
+			rightmost = Math.max(rightmost, rowRight[y]);
 		}
 
 		if (bottom < 0)
@@ -1628,8 +1626,9 @@ final class MonsterLogWindow extends JDialog
 
 		// Skip thin bits at the very top: the picture starts where a row is at least a fifth as wide as the widest.
 		int start = top;
+		boolean wide = rightmost - leftmost > bottom - top;
 
-		while (start < bottom && rowWidth[start] < Math.max(3, widest / 5))
+		while (!wide && start < bottom && rowWidth[start] < Math.max(3, widest / 5))
 		{
 			start++;
 		}
