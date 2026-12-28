@@ -45,6 +45,7 @@ import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatMessageBuilder;
@@ -167,6 +168,10 @@ public class MonsterLogPlugin extends Plugin
 
 	// NPCs you've hit. Only these count as your kills. Client thread only.
 	private final Set<NPC> damagedByMe = new HashSet<>();
+	// Monsters with an unusual death that already counted, so each counts once (see diesSpecially). Client thread only.
+	private final Set<NPC> specialKills = new HashSet<>();
+	// How close a monster has to be when it disappears for that to look like a death.
+	private static final int NEARBY_TILES = 10;
 
 	// What last hurt the player, so a death can be put on the monster that caused it. Client thread only.
 	// The last hit that took hitpoints: when, whether it was poison or the like, and the monster attacking you then.
@@ -178,7 +183,7 @@ public class MonsterLogPlugin extends Plugin
 	private int lastHitByTick = -1;
 
 	// Some monsters never drop loot on the ground, so their kills and loot are worked out from the inventory:
-	// - Harvest a dead sea monster: its loot goes straight into the inventory.
+	// - Harvest a dead sea monster, or cast Telekinetic Grab on it: its loot goes straight into the inventory.
 	// - Catch an impling: a filled jar appears (a kill), or with bare hands its loot appears (a kill and loot).
 	// - Loot an impling jar: the items inside appear (loot for that impling, if the player caught the jar).
 	// After one of those clicks, the next new inventory items for a short while are matched to it. Client thread only.
@@ -298,6 +303,7 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		damagedByMe.clear();
+		specialKills.clear();
 		storage.flushBackups();
 		clientToolbar.removeNavigation(navButton);
 		overlayManager.remove(overlay);
@@ -423,10 +429,22 @@ public class MonsterLogPlugin extends Plugin
 		}
 	}
 
-	// Your swing at the dummy you clicked.
+	// A special monster's dying animation, or your swing at the dummy you clicked.
 	@Subscribe
 	public void onAnimationChanged(AnimationChanged event)
 	{
+		if (event.getActor() instanceof NPC)
+		{
+			NPC npc = (NPC) event.getActor();
+
+			if (diesSpecially(npc.getId()) && isDyingAnimation(npc.getAnimation()))
+			{
+				specialMonsterDied(npc);
+			}
+
+			return;
+		}
+
 		Player me = client.getLocalPlayer();
 
 		if (dummyUntilTick < 0 || me == null || event.getActor() != me || me.getAnimation() == -1)
@@ -468,8 +486,16 @@ public class MonsterLogPlugin extends Plugin
 	@Subscribe
 	public void onNpcDespawned(NpcDespawned event)
 	{
-		damagedByMe.remove(event.getNpc());
-		tileOverlay.npcRemoved(event.getNpc());
+		NPC npc = event.getNpc();
+
+		if (diedOutOfSight(npc))
+		{
+			specialMonsterDied(npc);
+		}
+
+		damagedByMe.remove(npc);
+		specialKills.remove(npc);
+		tileOverlay.npcRemoved(npc);
 	}
 
 	// The ground circles keep their own list of nearby NPCs, so they never have to look through all of them.
@@ -482,6 +508,16 @@ public class MonsterLogPlugin extends Plugin
 	@Subscribe
 	public void onNpcChanged(NpcChanged event)
 	{
+		if (isDeadForm(event.getNpc().getId()))
+		{
+			specialMonsterDied(event.getNpc());
+		}
+		else if (!diesSpecially(event.getNpc().getId()))
+		{
+			// For example, a zygomite back to being a fungus: the next one is a new kill.
+			specialKills.remove(event.getNpc());
+		}
+
 		tileOverlay.npcAdded(event.getNpc());
 	}
 
@@ -512,6 +548,7 @@ public class MonsterLogPlugin extends Plugin
 		if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
 		{
 			damagedByMe.clear();
+			specialKills.clear();
 			forgetHitsOnMe();
 			dummyUntilTick = -1;
 			pendingAction = null;
@@ -538,6 +575,33 @@ public class MonsterLogPlugin extends Plugin
 
 		NPC npc = (NPC) actor;
 
+		// It gets back up in its next form. Your hits still count for that one.
+		if (hasAnotherForm(npc.getId()))
+		{
+			return;
+		}
+
+		if (diesSpecially(npc.getId()))
+		{
+			specialMonsterDied(npc);
+			return;
+		}
+
+		countIfMine(npc);
+	}
+
+	/** A monster that died with diesSpecially: counts it once, however many signs of its death there are. Client thread. */
+	private void specialMonsterDied(NPC npc)
+	{
+		if (damagedByMe.contains(npc) && specialKills.add(npc))
+		{
+			countIfMine(npc);
+		}
+	}
+
+	/** Counts a dead monster if you hit it. Client thread. */
+	private void countIfMine(NPC npc)
+	{
 		// Not one you hit: someone else's kill.
 		boolean mine = damagedByMe.remove(npc);
 		log.debug("Monster Log: {} died, hit by me = {}", npc.getName(), mine);
@@ -556,6 +620,138 @@ public class MonsterLogPlugin extends Plugin
 
 		// Hand off to the Swing thread so all list state lives in one place.
 		SwingUtilities.invokeLater(() -> recordKill(name));
+	}
+
+	/**
+	 * Forms that reach 0 health and then turn into another form with the same name, like the Kalphite Queen on the ground.
+	 * Only the last form is the kill, or one fight would count more than once.
+	 */
+	static boolean hasAnotherForm(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.KALPHITE_QUEEN:
+			case NpcID.LEAGUE_6_KALPHITE_QUEEN:
+			case NpcID.VETION:
+			case NpcID.VETION_SINGLE:
+			// Quest and Mage Arena fights. Koschei's third form counts: the quest ends the fight in his fourth.
+			case NpcID.KOLHUMAN:
+			case NpcID.KOLOGRE:
+			case NpcID.KOLSPIDER:
+			case NpcID.KOLETHEREAL:
+			case NpcID.ZQ_MAINZOMBIE1:
+			case NpcID.ZQ_MAINZOMBIE2:
+			case NpcID.FD_DAMIS_NORMAL:
+			case NpcID.SOULBANE_HOPE_MONST3:
+			case NpcID.SOULBANE_HOPE_MONST2:
+			case NpcID.VIKING_ENEMY1:
+			case NpcID.VIKING_ENEMY2:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/**
+	 * Monsters RuneLite may not report as dead: ones finished off with an item, which can die with health left, and bosses
+	 * with an unusual health bar or death. They also count by their dying animation, dead form or how they disappear.
+	 */
+	static boolean diesSpecially(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.SLAYER_GARGOYLE_1:
+			case NpcID.SLAYER_CAVE_GARGOYLE:
+			case NpcID.SUPERIOR_GARGOYLE:
+			case NpcID.GARGBOSS_DAWN_PHASE3:
+			case NpcID.GARGBOSS_DUSK_PHASE4:
+			case NpcID.AMOXLIATL:
+			case NpcID.AMOXLIATL_QUEST:
+			case NpcID.GRYPHON_BOSS:
+			case NpcID.CORP_BEAST:
+				return true;
+			default:
+				return isDeadForm(npcId) || isSmallFinishOff(npcId);
+		}
+	}
+
+	/** What gargoyles turn into when they are smashed. */
+	private static boolean isDeadForm(int npcId)
+	{
+		return npcId == NpcID.SLAYER_GARGOYLE_DEAD || npcId == NpcID.SUPERIOR_GARGOYLE_DEAD
+			|| npcId == NpcID.GARGBOSS_DAWN_DEATH || npcId == NpcID.GARGBOSS_DUSK_DEATH;
+	}
+
+	/** Rockslugs (salt), desert lizards (ice cooler) and zygomites (fungicide). */
+	private static boolean isSmallFinishOff(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.SLAYER_ROCKSLUG:
+			case NpcID.SLAYER_ROCKSLUG_BABY:
+			case NpcID.SLAYER_ROCKSLUG_CRYPT_OF_TONALI:
+			case NpcID.SUPERIOR_ROCKSLUG:
+			case NpcID.SLAYER_LIZARD_MASSIVE:
+			case NpcID.SLAYER_LIZARD_LARGE1_GREEN:
+			case NpcID.SLAYER_LIZARD_LARGE1_GREEN_LOWRANGE:
+			case NpcID.SLAYER_LIZARD_LARGE2_SANDY:
+			case NpcID.SLAYER_LIZARD_LARGE3_SANDY:
+			case NpcID.SLAYER_LIZARD_SMALL1_GREEN:
+			case NpcID.SLAYER_LIZARD_SMALL1_GREEN_LOWRANGE:
+			case NpcID.SLAYER_LIZARD_SMALL2_SANDY:
+			case NpcID.SLAYER_MUTATED_ZYGOMITE_ADOLESCENT:
+			case NpcID.SLAYER_MUTATED_ZYGOMITE_ADULT:
+			case NpcID.FOSSIL_ZYGOMITE:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	private static boolean isDyingAnimation(int animation)
+	{
+		switch (animation)
+		{
+			case AnimationID.GARGOYLE_DEATH:
+			case AnimationID.GARGOYLE_MARBLE_DEATH:
+			case AnimationID.GARGOYLE_MARBLE_DEATH_SMASH:
+			case AnimationID.ROCKSLUG_DEATH:
+			case AnimationID.SLAYER_LIZARD_DEATH:
+			case AnimationID.ZYGOMITE_DEATH:
+			case AnimationID.AMOXLIATL_DEATH:
+			case AnimationID.GRYPHON_BOSS_DEATH01:
+			case AnimationID.CORPBEAST_DEATH:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/**
+	 * Whether a special monster that just disappeared was dead, in case nothing else showed it: it was nearly out of health
+	 * and right by you, so you didn't just walk away or teleport.
+	 */
+	private boolean diedOutOfSight(NPC npc)
+	{
+		boolean amoxliatl = npc.getId() == NpcID.AMOXLIATL || npc.getId() == NpcID.AMOXLIATL_QUEST;
+		Player me = client.getLocalPlayer();
+
+		if ((!amoxliatl && !isSmallFinishOff(npc.getId())) || !damagedByMe.contains(npc) || me == null
+			|| client.getGameState() != GameState.LOGGED_IN)
+		{
+			return false;
+		}
+
+		// Both are -1 when its health bar isn't showing.
+		int health = npc.getHealthRatio();
+		int full = npc.getHealthScale();
+
+		if (health < 0 || full <= 0 || me.getWorldLocation().distanceTo(npc.getWorldLocation()) > NEARBY_TILES)
+		{
+			return false;
+		}
+
+		return amoxliatl ? health == 0 : health * 10 <= full * 4;
 	}
 
 	// The price of one item: its GE price, or its High Alchemy value when RuneLite has no GE price (for example
@@ -601,7 +797,7 @@ public class MonsterLogPlugin extends Plugin
 		}
 	}
 
-	// Remember a Harvest, Catch or Loot click, and what the inventory held before anything arrives.
+	// Remember a Harvest, telegrab, Catch or Loot click, and what the inventory held before anything arrives.
 	@Subscribe
 	public void onMenuOptionClicked(MenuOptionClicked event)
 	{
@@ -636,6 +832,12 @@ public class MonsterLogPlugin extends Plugin
 				action = Action.LOOT_JAR;
 				name = implingIn(item);
 			}
+		}
+		else if (isTelegrabOnBody(event))
+		{
+			// The same loot as Harvest, just from further away.
+			name = NameUtil.normalize(event.getMenuEntry().getNpc().getName());
+			action = Action.HARVEST;
 		}
 
 		if (action == null || name.isEmpty() || name.equals("null"))
@@ -673,6 +875,39 @@ public class MonsterLogPlugin extends Plugin
 		pendingBefore.putAll(inventoryCounts());
 	}
 
+	/**
+	 * Whether a click casts Telekinetic Grab on a dead sea monster (something you can Harvest). Items on the ground are
+	 * not NPCs, so grabbing those doesn't count: their loot was already added when it dropped.
+	 */
+	private static boolean isTelegrabOnBody(MenuOptionClicked event)
+	{
+		NPC npc = event.getMenuEntry().getNpc();
+
+		// The target reads "Telekinetic Grab -> Bull shark".
+		if (npc == null || event.getMenuAction() != MenuAction.WIDGET_TARGET_ON_NPC
+			|| !NameUtil.normalize(event.getMenuTarget()).startsWith("Telekinetic Grab"))
+		{
+			return false;
+		}
+
+		NPCComposition shown = npc.getTransformedComposition();
+
+		if (shown == null || shown.getActions() == null)
+		{
+			return false;
+		}
+
+		for (String action : shown.getActions())
+		{
+			if ("Harvest".equalsIgnoreCase(action))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	/** Whether a click could lead to new items in the inventory. Examine, Cancel, Drop and opening tabs can't. */
 	private static boolean canGiveItems(MenuOptionClicked event, String option)
 	{
@@ -701,7 +936,7 @@ public class MonsterLogPlugin extends Plugin
 		return jarName.substring(0, jarName.length() - " jar".length());
 	}
 
-	// The new items arriving in the inventory after a Harvest, Catch or Loot click.
+	// The new items arriving in the inventory after a Harvest, telegrab, Catch or Loot click.
 	@Subscribe
 	public void onItemContainerChanged(ItemContainerChanged event)
 	{
