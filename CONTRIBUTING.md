@@ -26,7 +26,6 @@
   differences.
 - `BannerPainter.java` draws the new-entry banner and has no
   RuneLite dependencies, so it can be test-rendered on its own.
-- `Rank.java` keeps a hidden progress level for each account. It is not shown anywhere.
 
 ## Adding a postcard (Postcards from Death)
 Death's postcards live in `src/main/resources/com/monsterlog/postcards.json` and

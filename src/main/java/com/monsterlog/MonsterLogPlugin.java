@@ -4,8 +4,12 @@ import com.google.gson.JsonParseException;
 import com.google.inject.Provides;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -14,6 +18,8 @@ import java.util.TreeSet;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.inject.Inject;
 import javax.swing.SwingUtilities;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +36,7 @@ import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.NPCComposition;
 import net.runelite.api.Player;
+import net.runelite.api.ScriptID;
 import net.runelite.api.WorldView;
 import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
@@ -45,19 +52,23 @@ import net.runelite.api.events.MenuOptionClicked;
 import net.runelite.api.events.NpcChanged;
 import net.runelite.api.events.NpcDespawned;
 import net.runelite.api.events.NpcSpawned;
+import net.runelite.api.events.ScriptPreFired;
+import net.runelite.api.events.VarbitChanged;
+import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.AnimationID;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
 import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
-import net.runelite.client.events.NpcLootReceived;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.events.RuneScapeProfileChanged;
+import net.runelite.client.events.ServerNpcLoot;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
@@ -170,8 +181,27 @@ public class MonsterLogPlugin extends Plugin
 	private final Set<NPC> damagedByMe = new HashSet<>();
 	// Monsters with an unusual death that already counted, so each counts once (see diesSpecially). Client thread only.
 	private final Set<NPC> specialKills = new HashSet<>();
+	// What each monster was called when you last hit it, for ones that lose their name as they die.
+	private final Map<NPC, String> hitNames = new HashMap<>();
+	// Monsters you hit that ran out of health, but may not be dead (see mayNotBeDead).
+	private final Set<NPC> maybeDead = new HashSet<>();
+	// Monsters that died without a hit of yours, and when. The game can report a death just before the hit that caused it,
+	// and which of the two comes first changes with game updates.
+	private final Map<NPC, Integer> diedUnhit = new HashMap<>();
+	// Kills that never show a hit of yours, like a healer you poisoned in Barbarian Assault.
+	private final HitlessKills hitless = new HitlessKills();
 	// How close a monster has to be when it disappears for that to look like a death.
-	private static final int NEARBY_TILES = 10;
+	private static final int NEARBY_TILES = 12;
+	// Quest bosses that always get back up once, and when each first ran out of health. Client thread only.
+	private static final int SECOND_LIFE_TICKS = 500;
+	private final Map<String, Integer> firstLife = new HashMap<>();
+	// Tolna's three heads in each of his two fights, and the ones that are dead. Client thread only.
+	private static final Set<Integer> TOLNA_HEADS = Set.of(NpcID.SOULBANE_FINAL_TOLNA1, NpcID.SOULBANE_FINAL_TOLNA2,
+		NpcID.SOULBANE_FINAL_TOLNA3, NpcID.RAG3_TOLNA1, NpcID.RAG3_TOLNA2, NpcID.RAG3_TOLNA3);
+	private final Set<Integer> deadHeads = new HashSet<>();
+	// Growthlings you just used an axe or secateurs on, and until which tick that can be what killed them. Client thread only.
+	private static final Pattern GROWTHLING_TOOL = Pattern.compile(".*\\b(axe|secateurs)\\b.*->.*", Pattern.CASE_INSENSITIVE);
+	private final Map<NPC, Integer> cutGrowthlings = new HashMap<>();
 
 	// What last hurt the player, so a death can be put on the monster that caused it. Client thread only.
 	// The last hit that took hitpoints: when, whether it was poison or the like, and the monster attacking you then.
@@ -199,6 +229,73 @@ public class MonsterLogPlugin extends Plugin
 	// many have left it but whose loot hasn't arrived yet.
 	private final Map<String, Integer> jarsClicked = new TreeMap<>();
 	private final Map<String, Integer> jarsOpened = new TreeMap<>();
+
+	// The game's loot list may cover a sea monster's body too, before or after its loot reaches the inventory. These make
+	// sure each body counts once: how many bodies the list already covered, and the last one counted from the inventory.
+	// Client thread only.
+	private static final int SAME_BODY_TICKS = 5;
+	// Bryophyta and Obor also have a chest, which the game lists as "Bryophyta (Chest)".
+	private static final String CHEST_SUFFIX = " (chest)";
+	// Names the game gives a monster for part of a fight, or in the Nightmare Zone's hard mode ("Count Draynor (hard)").
+	// Great Olm's claws keep their own names (see BOSS_PIECES).
+	private static final Pattern BOSS_FORM = Pattern.compile("(.+) \\((?!(?:left|right) claw\\))[^()]+\\)",
+		Pattern.CASE_INSENSITIVE);
+	// Monsters that the game calls something else while you fight them, or in its messages.
+	private static final Map<String, String> OTHER_NAMES = Map.of(
+		"Augur Metzli", "Metzli, Teokan of Ranul",
+		"Cuthbert, Lord of Dread", "Cuthbert",
+		"Hopeless beast", "Hopeless creature",
+		"Mutant tarn", "Tarn",
+		"Weakened Delrith", "Delrith",
+		"Whisperer", "The Whisperer");
+	// Things you can break that aren't monsters, like Zebak's jugs. They don't go in the log.
+	private static final Set<String> OBJECTS = Set.of("Barricade", "Boulder", "Core", "Cracked ice", "Crystal Whirlwind",
+		"Earth spell", "Energy Siphon", "Energy ball", "Fire spell", "Frozen weapons", "Jug", "Mud", "Soul chains",
+		"Strange Device", "Target", "Unstable ice", "Volatile earth", "Water spell", "Web", "Wind spell");
+	// Pieces of a boss that break on their own, and the boss they belong to. Only the whole boss is a kill.
+	private static final Map<String, String> BOSS_PIECES = Map.of(
+		"Great Olm (Left claw)", "Great Olm",
+		"Great Olm (Right claw)", "Great Olm",
+		"Hueycoatl body", "The Hueycoatl",
+		"Hueycoatl tail", "The Hueycoatl");
+	private final Map<String, Integer> bodiesCounted = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+	private String lastBody;
+	private int lastBodyTick;
+	private long lastBodyValue;
+
+	// The game sends a loot list for pickpockets too. Those aren't kills, so the tick of the last one is skipped.
+	private static final Pattern PICKPOCKET = Pattern.compile("You pick .+ pocket.*", Pattern.CASE_INSENSITIVE);
+	private int pickpocketTick = -1;
+
+	// Wintertodt and Tempoross aren't fought like other monsters, so a win is counted when the game says your new count:
+	// "Your subdued Wintertodt count is: 4." or "Your Tempoross kill count is: 60." The other two are in SEVERAL_SIGNS.
+	// Client thread only.
+	private static final Pattern WIN = Pattern.compile("Your (?:\\w+ )?(Wintertodt|Tempoross|Whisperer|Demonic Brutus)"
+		+ "(?: \\(\\w+\\))?(?: (?:kill|success))? count is: ?([\\d,]+)\\.?", Pattern.CASE_INSENSITIVE);
+	private static final String TEMPOROSS = "Tempoross";
+	private final Map<String, String> lastWin = new HashMap<>();
+
+	// There's more than one sign that you killed these. The first one counts, and any others this soon after are the same
+	// kill. The Whisperer and Demonic Brutus get their health back once when it runs out, so for them it's the game saying
+	// they're dead: with your new count, and with their loot.
+	private static final Set<String> SEVERAL_SIGNS = Set.of("The Whisperer", "Demonic Brutus", HitlessKills.QUEEN,
+		HitlessKills.VIYELDI);
+	private static final int SAME_KILL_TICKS = 50;
+	private final Map<String, Integer> lastCounted = new HashMap<>();
+
+	// Boss chests (see BossChest). Client thread only: the chest bosses killed since their last chest, oldest first, for the
+	// account they belong to; whether this visit's chest already counted; and what was in the last raid chest that did.
+	private static final Set<Integer> THEATRE_CHEST_REGIONS = Set.of(12867, 14642);
+	private static final String DOOM = "Doom of Mokhaiotl";
+	private final Set<String> chestKills = new LinkedHashSet<>();
+	// When the game last reset its own list of whom you killed.
+	private static final int KILLS_RESET_TICKS = 2;
+	private final Map<String, Integer> killsReset = new HashMap<>();
+	private long chestAccount;
+	private boolean chestCounted;
+	private boolean wasInInstance;
+	private BossChest lastRaidChest;
+	private final Map<Integer, Integer> lastRaidLoot = new HashMap<>();
 
 	private ScheduledFuture<?> dueCheckFuture;
 
@@ -302,8 +399,7 @@ public class MonsterLogPlugin extends Plugin
 			dueCheckFuture.cancel(false);
 		}
 
-		damagedByMe.clear();
-		specialKills.clear();
+		forgetMonsters();
 		storage.flushBackups();
 		clientToolbar.removeNavigation(navButton);
 		overlayManager.remove(overlay);
@@ -326,6 +422,20 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		panel = null;
+	}
+
+	/** Forgets the monsters around you and your hits on them. */
+	private void forgetMonsters()
+	{
+		damagedByMe.clear();
+		specialKills.clear();
+		hitNames.clear();
+		maybeDead.clear();
+		diedUnhit.clear();
+		firstLife.clear();
+		deadHeads.clear();
+		cutGrowthlings.clear();
+		hitless.clear();
 	}
 
 	/** Switching RuneLite profiles loads that profile's settings, which may still have the old Hide settings. */
@@ -357,8 +467,28 @@ public class MonsterLogPlugin extends Plugin
 				return;
 			}
 
-			damagedByMe.add((NPC) event.getActor());
-			log.debug("Monster Log: my hit on {}", ((NPC) event.getActor()).getName());
+			NPC npc = (NPC) event.getActor();
+			damagedByMe.add(npc);
+
+			if (isName(NameUtil.normalize(npc.getName())))
+			{
+				hitNames.put(npc, NameUtil.normalize(npc.getName()));
+			}
+
+			if (npc.getHealthRatio() > 0)
+			{
+				maybeDead.remove(npc);
+			}
+
+			log.debug("Monster Log: my hit on {}", npc.getName());
+
+			// This is the hit that killed it, reported after its death.
+			Integer died = diedUnhit.remove(npc);
+
+			if (died != null && died == client.getTickCount() && !specialKills.contains(npc))
+			{
+				monsterDied(npc);
+			}
 		}
 		else if (event.getActor() != null && event.getActor() == client.getLocalPlayer())
 		{
@@ -406,6 +536,9 @@ public class MonsterLogPlugin extends Plugin
 				return "Ornate vampyre combat dummy";
 			case NpcID.POH_COMBAT_DUMMY_UPGRADED_VORKATH_NPC:
 				return "Ornate dragon combat dummy";
+			// Not a dummy, but it can't be killed either: hitting it charges it up.
+			case NpcID.TFA_EZEKIEL_SWORD:
+				return "Animated Sword";
 			default:
 				return null;
 		}
@@ -437,7 +570,12 @@ public class MonsterLogPlugin extends Plugin
 		{
 			NPC npc = (NPC) event.getActor();
 
-			if (diesSpecially(npc.getId()) && isDyingAnimation(npc.getAnimation()))
+			if (HitlessKills.trapped(client, npc))
+			{
+				damagedByMe.add(npc);
+				specialMonsterDied(npc);
+			}
+			else if (diesSpecially(npc.getId()) && isDyingAnimation(npc.getAnimation()))
 			{
 				specialMonsterDied(npc);
 			}
@@ -475,8 +613,41 @@ public class MonsterLogPlugin extends Plugin
 	@Subscribe
 	public void onChatMessage(ChatMessage event)
 	{
-		if ((event.getType() == ChatMessageType.GAMEMESSAGE || event.getType() == ChatMessageType.SPAM)
-			&& NameUtil.normalize(event.getMessage()).toLowerCase(Locale.ROOT).contains("learn from hitting a dummy"))
+		// Barbarian Assault's messages can come as a welcome message.
+		if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM
+			&& event.getType() != ChatMessageType.WELCOME)
+		{
+			return;
+		}
+
+		String message = NameUtil.normalize(event.getMessage());
+
+		for (int i = hitless.healersKilled(message); i > 0; i--)
+		{
+			SwingUtilities.invokeLater(() -> recordKill(HitlessKills.HEALER));
+		}
+
+		Matcher win = WIN.matcher(message);
+
+		if (win.matches())
+		{
+			String boss = listName(win.group(1));
+
+			if (SEVERAL_SIGNS.contains(boss))
+			{
+				countOnce(boss);
+			}
+			// The same count shown again isn't another win.
+			else if (!win.group(2).equals(lastWin.put(boss, win.group(2))))
+			{
+				SwingUtilities.invokeLater(() -> recordKill(boss));
+			}
+		}
+		else if (PICKPOCKET.matcher(message).matches())
+		{
+			pickpocketTick = client.getTickCount();
+		}
+		else if (message.toLowerCase(Locale.ROOT).contains("learn from hitting a dummy"))
 		{
 			dummyUntilTick = -1;
 			SwingUtilities.invokeLater(() -> recordFirstHit(DUMMY));
@@ -488,13 +659,24 @@ public class MonsterLogPlugin extends Plugin
 	{
 		NPC npc = event.getNpc();
 
-		if (diedOutOfSight(npc))
+		Integer cutUntil = cutGrowthlings.remove(npc);
+
+		if (cutUntil != null && client.getTickCount() <= cutUntil && isNearby(npc))
+		{
+			// Cut down without a hit showing.
+			damagedByMe.add(npc);
+			specialMonsterDied(npc);
+		}
+		else if (diedOutOfSight(npc) || (maybeDead.contains(npc) && isNearby(npc)))
 		{
 			specialMonsterDied(npc);
 		}
 
 		damagedByMe.remove(npc);
 		specialKills.remove(npc);
+		hitNames.remove(npc);
+		maybeDead.remove(npc);
+		diedUnhit.remove(npc);
 		tileOverlay.npcRemoved(npc);
 	}
 
@@ -508,17 +690,22 @@ public class MonsterLogPlugin extends Plugin
 	@Subscribe
 	public void onNpcChanged(NpcChanged event)
 	{
-		if (isDeadForm(event.getNpc().getId()))
+		NPC npc = event.getNpc();
+
+		// It got back up.
+		maybeDead.remove(npc);
+
+		if (isDeadForm(npc.getId()))
 		{
-			specialMonsterDied(event.getNpc());
+			specialMonsterDied(npc);
 		}
-		else if (!diesSpecially(event.getNpc().getId()))
+		else if (!diesSpecially(npc.getId()) && specialKills.remove(npc))
 		{
 			// For example, a zygomite back to being a fungus: the next one is a new kill.
-			specialKills.remove(event.getNpc());
+			damagedByMe.remove(npc);
 		}
 
-		tileOverlay.npcAdded(event.getNpc());
+		tileOverlay.npcAdded(npc);
 	}
 
 	// Dummies are objects, so their circles need the objects around the player.
@@ -543,15 +730,24 @@ public class MonsterLogPlugin extends Plugin
 		if (state == GameState.LOADING)
 		{
 			tileOverlay.clearDummies();
+
+			// Into or out of a raid or the Colosseum: the next chest is a new one.
+			if (client.isInInstancedRegion() != wasInInstance)
+			{
+				wasInInstance = !wasInInstance;
+				chestCounted = false;
+			}
 		}
 
 		if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
 		{
-			damagedByMe.clear();
-			specialKills.clear();
+			lastWin.clear();
+			forgetMonsters();
 			forgetHitsOnMe();
 			dummyUntilTick = -1;
 			pendingAction = null;
+			bodiesCounted.clear();
+			lastBody = null;
 			tileOverlay.clearNpcs();
 			executor.execute(storage::flushBackups);
 		}
@@ -564,6 +760,9 @@ public class MonsterLogPlugin extends Plugin
 
 		if (actor != null && actor == client.getLocalPlayer())
 		{
+			// The next fight starts over.
+			firstLife.clear();
+			deadHeads.clear();
 			onMyDeath();
 			return;
 		}
@@ -575,19 +774,129 @@ public class MonsterLogPlugin extends Plugin
 
 		NPC npc = (NPC) actor;
 
+		if (HitlessKills.isQueen(npc))
+		{
+			countOnce(HitlessKills.QUEEN);
+			return;
+		}
+
+		if (hitless.poisoned(npc))
+		{
+			damagedByMe.add(npc);
+		}
+
+		if (!damagedByMe.contains(npc))
+		{
+			diedUnhit.put(npc, client.getTickCount());
+		}
+
+		monsterDied(npc);
+	}
+
+	/** A monster ran out of health: counts it if you hit it, unless it isn't really dead. Client thread. */
+	private void monsterDied(NPC npc)
+	{
 		// It gets back up in its next form. Your hits still count for that one.
 		if (hasAnotherForm(npc.getId()))
 		{
 			return;
 		}
 
-		if (diesSpecially(npc.getId()))
+		// It may only be its shield, but if it's gone without turning into anything else, it died.
+		if (mayNotBeDead(npc.getId()))
+		{
+			maybeDead.add(npc);
+			return;
+		}
+
+		// The game marks a shaman as destroyed when your potion works (see onVarbitChanged).
+		if (HitlessKills.SHAMAN.equals(nameOf(npc)) && hitless.usedOnShaman(client))
+		{
+			return;
+		}
+
+		// The first time it gets back up. The second time it's dead.
+		if (hasSecondLife(npc.getId()))
+		{
+			if (!damagedByMe.contains(npc))
+			{
+				return;
+			}
+
+			Integer first = firstLife.remove(nameOf(npc));
+
+			if (first != null && client.getTickCount() - first <= SECOND_LIFE_TICKS)
+			{
+				specialMonsterDied(npc);
+			}
+			else
+			{
+				firstLife.put(nameOf(npc), client.getTickCount());
+				maybeDead.add(npc);
+			}
+
+			return;
+		}
+
+		// He's dead when all three of his heads are.
+		if (TOLNA_HEADS.contains(npc.getId()))
+		{
+			deadHeads.add(npc.getId());
+
+			if (deadHeads.size() < 3 || !damagedByMe.contains(npc))
+			{
+				return;
+			}
+
+			deadHeads.clear();
+		}
+
+		// The game also says when a moon dies (see onVarbitChanged).
+		if (diesSpecially(npc.getId()) || BossChest.MOONS_OF_PERIL.bosses.contains(nameOf(npc)))
 		{
 			specialMonsterDied(npc);
 			return;
 		}
 
-		countIfMine(npc);
+		if (damagedByMe.contains(npc))
+		{
+			// So turning into its dead form doesn't count it again.
+			specialKills.add(npc);
+			countIfMine(npc);
+		}
+	}
+
+	/** The game keeps track of which Barrows brothers and moons you killed, until their chest is opened. */
+	@Subscribe
+	public void onVarbitChanged(VarbitChanged event)
+	{
+		if (HitlessKills.isShaman(event.getVarbitId()) && event.getValue() == 1 && hitless.usedOnShaman(client))
+		{
+			SwingUtilities.invokeLater(() -> recordKill(HitlessKills.SHAMAN));
+			return;
+		}
+
+		String boss = BossChest.killedBoss(event.getVarbitId());
+
+		if (boss == null)
+		{
+			return;
+		}
+
+		if (event.getValue() == 0)
+		{
+			killsReset.put(boss, client.getTickCount());
+		}
+		else if (BossChest.MOONS_OF_PERIL.bosses.contains(boss))
+		{
+			for (NPC npc : new ArrayList<>(damagedByMe))
+			{
+				if (boss.equals(nameOf(npc)))
+				{
+					specialMonsterDied(npc);
+				}
+			}
+		}
 	}
 
 	/** A monster that died with diesSpecially: counts it once, however many signs of its death there are. Client thread. */
@@ -611,15 +920,89 @@ public class MonsterLogPlugin extends Plugin
 			return;
 		}
 
-		String name = NameUtil.normalize(npc.getName());
+		String name = nameOf(npc);
 
-		if (name == null || name.isEmpty() || name.equals("null"))
+		// The game's message counts Tempoross (see onChatMessage).
+		if (!isName(name) || name.equalsIgnoreCase(TEMPOROSS))
 		{
 			return;
 		}
 
+		if (SEVERAL_SIGNS.contains(name))
+		{
+			countOnce(name);
+			return;
+		}
+
+		if (BossChest.isChestBoss(name))
+		{
+			// Added at the end, so the last one killed is last.
+			forgetOtherAccountsChests();
+			chestKills.remove(name);
+			chestKills.add(name);
+		}
+
 		// Hand off to the Swing thread so all list state lives in one place.
 		SwingUtilities.invokeLater(() -> recordKill(name));
+	}
+
+	/** Counts a boss in SEVERAL_SIGNS, unless something else about this same kill already did. Client thread. */
+	private void countOnce(String boss)
+	{
+		int now = client.getTickCount();
+		Integer last = lastCounted.put(boss, now);
+
+		if (last == null || now - last > SAME_KILL_TICKS)
+		{
+			SwingUtilities.invokeLater(() -> recordKill(boss));
+		}
+	}
+
+	/** What a monster is called, or was when you last hit it if it lost its name as it died. */
+	private String nameOf(NPC npc)
+	{
+		String other = nameById(npc.getId());
+
+		if (other != null)
+		{
+			return other;
+		}
+
+		String name = NameUtil.normalize(npc.getName());
+		return isName(name) ? name : hitNames.getOrDefault(npc, "");
+	}
+
+	/** What the list calls a monster that can only be told apart by its id. Null for any other. */
+	static String nameById(int npcId)
+	{
+		switch (npcId)
+		{
+			// The guards of a player-owned house dungeon are just "Skeleton" and "Hobgoblin" in the game.
+			case NpcID.POH_SKELETON:
+				return "Skeleton guard";
+			case NpcID.POH_HOBGOBLIN:
+				return "Hobgoblin guard";
+			// The shades of Mort'ton are called "Loar Shadow" and so on until they rise.
+			case NpcID.SHADESHADOW_LEVEL1:
+				return "Loar Shade";
+			case NpcID.SHADESHADOW_LEVEL2:
+				return "Phrin Shade";
+			case NpcID.SHADESHADOW_LEVEL3:
+				return "Riyl Shade";
+			case NpcID.SHADESHADOW_LEVEL4:
+				return "Asyn Shade";
+			case NpcID.SHADESHADOW_LEVEL5:
+				return "Fiyr Shade";
+			case NpcID.SHADESHADOW_LEVEL6:
+				return "Urium Shade";
+			default:
+				return null;
+		}
+	}
+
+	private static boolean isName(String name)
+	{
+		return !name.isEmpty() && !name.equals("null");
 	}
 
 	/**
@@ -646,6 +1029,138 @@ public class MonsterLogPlugin extends Plugin
 			case NpcID.SOULBANE_HOPE_MONST2:
 			case NpcID.VIKING_ENEMY1:
 			case NpcID.VIKING_ENEMY2:
+			case NpcID.LOTR_TRAN_RAZORLOR_MUTANT:
+			case NpcID.MYQ5_VANSTROM_COMBAT:
+			case NpcID.MYQ5_VANSTROM_COMBAT_NOOP:
+			// Dessous can't die if his pot wasn't prepared the right way.
+			case NpcID.BLOODDIAMOND_VAMPIREWARRIOR_UNKILLABLE:
+			// Counted when the game says they're dead (see SEVERAL_SIGNS).
+			case NpcID.WHISPERER:
+			case NpcID.WHISPERER_MELEE:
+			case NpcID.COWBOSS_HARDMODE:
+			// The Witch's experiment dies in its fourth form.
+			case NpcID.SHAPESHIFTERGLOB:
+			case NpcID.SHAPESHIFTERSPIDER:
+			case NpcID.SHAPESHIFTERBEAR:
+			// The same fights in the Nightmare Zone.
+			case NpcID.NZONE_ZQ_MAINZOMBIE1_NORMAL:
+			case NpcID.NZONE_ZQ_MAINZOMBIE2_NORMAL:
+			case NpcID.NZONE_ZQ_MAINZOMBIE1_HARD:
+			case NpcID.NZONE_ZQ_MAINZOMBIE2_HARD:
+			case NpcID.NZONE_FD_DAMIS_NORMAL_NORMAL:
+			case NpcID.NZONE_FD_DAMIS_NORMAL_HARD:
+			case NpcID.NZONE_SHAPESHIFTERGLOB_NORMAL:
+			case NpcID.NZONE_SHAPESHIFTERSPIDER_NORMAL:
+			case NpcID.NZONE_SHAPESHIFTERBEAR_NORMAL:
+			case NpcID.NZONE_SHAPESHIFTERGLOB_HARD:
+			case NpcID.NZONE_SHAPESHIFTERSPIDER_HARD:
+			case NpcID.NZONE_SHAPESHIFTERBEAR_HARD:
+			// Her armour breaking. She only dies while she's down.
+			case NpcID.ZALCANO:
+			// The Nightmares' shield breaks in every phase. The kill is when they turn into their dying form.
+			case NpcID.NIGHTMARE_PHASE_01:
+			case NpcID.NIGHTMARE_PHASE_02:
+			case NpcID.NIGHTMARE_PHASE_03:
+			case NpcID.NIGHTMARE_WEAK_PHASE_01:
+			case NpcID.NIGHTMARE_WEAK_PHASE_02:
+			case NpcID.NIGHTMARE_WEAK_PHASE_03:
+			case NpcID.NIGHTMARE_CHALLENGE_PHASE_01:
+			case NpcID.NIGHTMARE_CHALLENGE_PHASE_02:
+			case NpcID.NIGHTMARE_CHALLENGE_PHASE_03:
+			case NpcID.NIGHTMARE_CHALLENGE_PHASE_04:
+			case NpcID.NIGHTMARE_CHALLENGE_PHASE_05:
+			case NpcID.NIGHTMARE_CHALLENGE_WEAK_PHASE_01:
+			case NpcID.NIGHTMARE_CHALLENGE_WEAK_PHASE_02:
+			case NpcID.NIGHTMARE_CHALLENGE_WEAK_PHASE_03:
+			case NpcID.NIGHTMARE_CHALLENGE_WEAK_PHASE_04:
+			// Theatre of Blood: Verzik's first two phases.
+			case NpcID.VERZIK_PHASE1:
+			case NpcID.VERZIK_PHASE1_STORY:
+			case NpcID.VERZIK_PHASE1_HARD:
+			case NpcID.VERZIK_PHASE1_TO2_TRANSITION:
+			case NpcID.VERZIK_PHASE1_TO2_TRANSITION_STORY:
+			case NpcID.VERZIK_PHASE1_TO2_TRANSITION_HARD:
+			case NpcID.VERZIK_PHASE2:
+			case NpcID.VERZIK_PHASE2_STORY:
+			case NpcID.VERZIK_PHASE2_HARD:
+			case NpcID.VERZIK_PHASE2_TO3_TRANSITION:
+			case NpcID.VERZIK_PHASE2_TO3_TRANSITION_STORY:
+			case NpcID.VERZIK_PHASE2_TO3_TRANSITION_HARD:
+			// Tombs of Amascut: Kephri's shield (the kill is when she turns into her dead form) and the Wardens' first two
+			// phases.
+			case NpcID.TOA_KEPHRI_BOSS_SHIELDED:
+			case NpcID.TOA_KEPHRI_BOSS_WEAK:
+			case NpcID.TOA_KEPHRI_BOSS_ENRAGE:
+			case NpcID.TOA_WARDEN_ELIDINIS_PHASE1_INACTIVE:
+			case NpcID.TOA_WARDEN_ELIDINIS_PHASE1:
+			case NpcID.TOA_WARDEN_ELIDINIS_PHASE2_MAGE:
+			case NpcID.TOA_WARDEN_ELIDINIS_PHASE2_RANGE:
+			case NpcID.TOA_WARDEN_ELIDINIS_PHASE2_EXPOSED:
+			case NpcID.TOA_WARDEN_TUMEKEN_PHASE1_INACTIVE:
+			case NpcID.TOA_WARDEN_TUMEKEN_PHASE1:
+			case NpcID.TOA_WARDEN_TUMEKEN_PHASE2_MAGE:
+			case NpcID.TOA_WARDEN_TUMEKEN_PHASE2_RANGE:
+			case NpcID.TOA_WARDEN_TUMEKEN_PHASE2_EXPOSED:
+			// The Fractured Archive: Ocellus's first two phases. The second is his sword.
+			case NpcID.TFA_OCELLUS_P1:
+			case NpcID.TFA_OCELLUS_P2:
+			case NpcID.TFA_OCELLUS_P2_SWORD_HITBOX:
+			// Copies of Ketla that look and are named just like her.
+			case NpcID.DT2_KETLA_WIGHT_COMBAT_CLONE:
+			// The Nightmare's totems. Their bar starts at 0 and fills up. They count when they turn into their charged form.
+			case NpcID.NIGHTMARE_TOTEM_1_READY:
+			case NpcID.NIGHTMARE_TOTEM_2_READY:
+			case NpcID.NIGHTMARE_TOTEM_3_READY:
+			case NpcID.NIGHTMARE_TOTEM_4_READY:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/**
+	 * Monsters that can run out of health without dying. Some have a shield with its own health. Others get their health
+	 * back unless you finish them off the right way, like the Black Knight Titan without Excalibur.
+	 */
+	private static boolean mayNotBeDead(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.MUSPAH_SOULSPLIT:
+			case NpcID.MUSPAH_SOULSPLIT_QUEST:
+			case NpcID.HUEY_HEAD:
+			case NpcID.HUEY_HEAD_INVULNERABLE:
+			case NpcID.HUEY_HEAD_ENRAGED:
+			case NpcID.DT2_ANCIENT_GUARDIAN_SHIELD:
+			case NpcID.DOM_BOSS_SHIELDED:
+			case NpcID.DOM_BOSS_BURROWED:
+			case NpcID.TFA_GUARDIAN:
+			case NpcID.TFA_DAGONHAI_LEADER:
+			case NpcID.TFA_DAGONHAI_MINION_1:
+			case NpcID.TFA_DAGONHAI_MINION_2:
+			case NpcID.BLACK_KNIGHT_TITAN:
+			case NpcID.AGRITH_NAAR:
+			case NpcID.COUNT_DRAYNOR:
+			case NpcID.CHRONOZON:
+			case NpcID.RD_COMBAT_NPC_ROOM_3:
+			// After A Soul's Bane, hopeless creatures may still have three lives.
+			case NpcID.SOULBANE_LESS_BEAST3:
+			case NpcID.SOULBANE_LESS_BEAST2:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/** Quest bosses that always get back up the first time they run out of health, without a second form to tell them by. */
+	private static boolean hasSecondLife(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.VMQ4_CRYPT_ENNIUS_BOSS:
+			case NpcID.VMQ4_CRYPT_ENNIUS_BOSS_NOOPS:
+			case NpcID.WHISPERER_QUEST:
+			case NpcID.WHISPERER_MELEE_QUEST:
 				return true;
 			default:
 				return false;
@@ -669,20 +1184,90 @@ public class MonsterLogPlugin extends Plugin
 			case NpcID.AMOXLIATL_QUEST:
 			case NpcID.GRYPHON_BOSS:
 			case NpcID.CORP_BEAST:
+			// These two may run out of health more than once in a fight.
+			case NpcID.DELRITH:
+			case NpcID.DELRITH_WEAKENED:
+			case NpcID.AKD_XAMPHUR_COMBAT:
+			case NpcID.AKD_XAMPHUR_COMBAT_NOHANDS:
 				return true;
 			default:
 				return isDeadForm(npcId) || isSmallFinishOff(npcId);
 		}
 	}
 
-	/** What gargoyles turn into when they are smashed. */
+	/** What gargoyles turn into when they are smashed, and some bosses when they die or are beaten. */
 	private static boolean isDeadForm(int npcId)
 	{
-		return npcId == NpcID.SLAYER_GARGOYLE_DEAD || npcId == NpcID.SUPERIOR_GARGOYLE_DEAD
-			|| npcId == NpcID.GARGBOSS_DAWN_DEATH || npcId == NpcID.GARGBOSS_DUSK_DEATH;
+		switch (npcId)
+		{
+			case NpcID.SLAYER_GARGOYLE_DEAD:
+			case NpcID.SUPERIOR_GARGOYLE_DEAD:
+			case NpcID.GARGBOSS_DAWN_DEATH:
+			case NpcID.GARGBOSS_DUSK_DEATH:
+			case NpcID.NIGHTMARE_DYING:
+			case NpcID.NIGHTMARE_CHALLENGE_DYING:
+			case NpcID.DRAKE_DEATH:
+			case NpcID.SUPERIOR_DRAKE_DEATH:
+			case NpcID.HYDRABOSS_FINALDEATH:
+			case NpcID.ARAXXOR_DEAD:
+			case NpcID.NEX_DYING:
+			case NpcID.DUKE_SUCELLUS_DEAD:
+			case NpcID.DUKE_SUCELLUS_DEAD_QUEST:
+			case NpcID.HUEY_HEAD_DEFEATED:
+			case NpcID.CRYSTAL_HUNLLEF_DEATH:
+			case NpcID.CRYSTAL_HUNLLEF_DEATH_HM:
+			case NpcID.TOB_MAIDEN_DYING_A:
+			case NpcID.TOB_MAIDEN_DYING_B:
+			case NpcID.TOB_MAIDEN_DYING_A_STORY:
+			case NpcID.TOB_MAIDEN_DYING_B_STORY:
+			case NpcID.TOB_MAIDEN_DYING_A_HARD:
+			case NpcID.TOB_MAIDEN_DYING_B_HARD:
+			case NpcID.MYQ6_MAIDEN_DYING_A:
+			case NpcID.MYQ6_MAIDEN_DYING_B:
+			case NpcID.XARPUS_DEATH:
+			case NpcID.XARPUS_DEATH_STORY:
+			case NpcID.XARPUS_DEATH_HARD:
+			case NpcID.VERZIK_DEATH_BAT:
+			case NpcID.VERZIK_DEATH_BAT_STORY:
+			case NpcID.VERZIK_DEATH_BAT_HARD:
+			case NpcID.TOA_KEPHRI_BOSS_DEAD:
+			case NpcID.TOA_ZEBAK_DEAD:
+			case NpcID.TFA_GUARDIAN_DEAD:
+			// Quest bosses that go down beaten, in case their health bar never runs out.
+			case NpcID.COUNT_DRAYNOR_DONE:
+			case NpcID.BURGH_GADDERANKS_WOUNDED:
+			case NpcID.GALVEK_EARTH_DEAD:
+			case NpcID.JORMUNGAND_DEAD:
+			case NpcID.HUNDRED_CULINAROMANCER_DEAD:
+			case NpcID.MM2_TORTURED_GORILLA_LAB_DEFEATED:
+			case NpcID.LOTG_GOBLIN_SKELETON_HIGH_PRIEST1_DEFEATED:
+			case NpcID.LOTG_GOBLIN_SKELETON_HIGH_PRIEST2_DEFEATED:
+			case NpcID.LOTG_GOBLIN_SKELETON_HIGH_PRIEST3_DEFEATED:
+			case NpcID.LOTG_GOBLIN_SKELETON_HIGH_PRIEST4_DEFEATED:
+			case NpcID.LOTG_GOBLIN_SKELETON_HIGH_PRIEST5_DEFEATED:
+			case NpcID.BCS_NECROPOLIS_HEADGUARD_DYING:
+			case NpcID.BCS_NECROPOLIS_HEADGUARD_UNCONSCIOUS:
+			case NpcID.BCS_NECROPOLIS_HEADGUARD_INJURED:
+			case NpcID.DT2_KASONDE_INJURED:
+			case NpcID.VMQ2_KNIGHT_6_COMBAT_DONE:
+			case NpcID.WGS_SUROK_UNCONSCIOUS:
+			case NpcID.VMQ3_TOWER_TRIAL_4_BOSS_DONE:
+			case NpcID.COA_ARRAV_POST_COMBAT:
+			case NpcID.VMQ4_METZLI_BOSS_DONE:
+			case NpcID.MAD_ANGEL_DEAD:
+			case NpcID.MAD_ANGEL_DEAD_QUEST:
+			// The Nightmare's totems don't die, they get fully charged.
+			case NpcID.NIGHTMARE_TOTEM_1_CHARGED:
+			case NpcID.NIGHTMARE_TOTEM_2_CHARGED:
+			case NpcID.NIGHTMARE_TOTEM_3_CHARGED:
+			case NpcID.NIGHTMARE_TOTEM_4_CHARGED:
+				return true;
+			default:
+				return false;
+		}
 	}
 
-	/** Rockslugs (salt), desert lizards (ice cooler) and zygomites (fungicide). */
+	/** Rockslugs (salt), desert lizards (ice cooler), zygomites (fungicide) and Bryophyta's growthlings (axe or secateurs). */
 	private static boolean isSmallFinishOff(int npcId)
 	{
 		switch (npcId)
@@ -702,6 +1287,7 @@ public class MonsterLogPlugin extends Plugin
 			case NpcID.SLAYER_MUTATED_ZYGOMITE_ADOLESCENT:
 			case NpcID.SLAYER_MUTATED_ZYGOMITE_ADULT:
 			case NpcID.FOSSIL_ZYGOMITE:
+			case NpcID.GB_GROWTHLING:
 				return true;
 			default:
 				return false;
@@ -734,10 +1320,8 @@ public class MonsterLogPlugin extends Plugin
 	private boolean diedOutOfSight(NPC npc)
 	{
 		boolean amoxliatl = npc.getId() == NpcID.AMOXLIATL || npc.getId() == NpcID.AMOXLIATL_QUEST;
-		Player me = client.getLocalPlayer();
 
-		if ((!amoxliatl && !isSmallFinishOff(npc.getId())) || !damagedByMe.contains(npc) || me == null
-			|| client.getGameState() != GameState.LOGGED_IN)
+		if ((!amoxliatl && !isSmallFinishOff(npc.getId())) || !damagedByMe.contains(npc) || !isNearby(npc))
 		{
 			return false;
 		}
@@ -746,12 +1330,33 @@ public class MonsterLogPlugin extends Plugin
 		int health = npc.getHealthRatio();
 		int full = npc.getHealthScale();
 
-		if (health < 0 || full <= 0 || me.getWorldLocation().distanceTo(npc.getWorldLocation()) > NEARBY_TILES)
+		if (health < 0 || full <= 0)
 		{
 			return false;
 		}
 
 		return amoxliatl ? health == 0 : health * 10 <= full * 4;
+	}
+
+	/** Whether a monster is right by you, so it didn't disappear because you left. */
+	private boolean isNearby(NPC npc)
+	{
+		Player me = client.getLocalPlayer();
+		return me != null && client.getGameState() == GameState.LOGGED_IN
+			&& me.getWorldLocation().distanceTo(npc.getWorldLocation()) <= NEARBY_TILES;
+	}
+
+	/** Remembers an axe or secateurs used on one of Bryophyta's growthlings, which can kill it without a hit showing. */
+	private void noteGrowthlingClick(MenuOptionClicked event)
+	{
+		NPC npc = event.getMenuEntry().getNpc();
+
+		// The target reads "Bronze axe -> Growthling".
+		if (npc != null && npc.getId() == NpcID.GB_GROWTHLING && event.getMenuAction() == MenuAction.WIDGET_TARGET_ON_NPC
+			&& GROWTHLING_TOOL.matcher(NameUtil.normalize(event.getMenuTarget())).matches())
+		{
+			cutGrowthlings.put(npc, client.getTickCount() + ACTION_TICKS);
+		}
 	}
 
 	// The price of one item: its GE price, or its High Alchemy value when RuneLite has no GE price (for example
@@ -770,31 +1375,226 @@ public class MonsterLogPlugin extends Plugin
 		return item.isTradeable() ? Math.max(0, item.getHaPrice()) : 0;
 	}
 
-	// Loot from a monster you killed: add its GE value to that monster's total. RuneLite only sends this
-	// for your own kills. Prices are looked up here, on the client thread, when the loot drops.
+	// Loot from a monster you killed: add its GE value to that monster's total. This is the list the game itself sends for
+	// each of your kills, the same one RuneLite's Loot Tracker uses, so it also has loot that never lands on the ground.
+	// Prices are looked up here, on the client thread, when the loot drops.
 	@Subscribe
-	public void onNpcLootReceived(NpcLootReceived event)
+	public void onServerNpcLoot(ServerNpcLoot event)
 	{
-		NPC npc = event.getNpc();
-		String name = npc == null ? "" : NameUtil.normalize(npc.getName());
+		String listed = NameUtil.normalize(event.getComposition().getName());
+		String name = listed.toLowerCase(Locale.ROOT).endsWith(CHEST_SUFFIX)
+			? listed.substring(0, listed.length() - CHEST_SUFFIX.length()) : listed;
 
-		if (name.isEmpty() || name.equals("null"))
+		// Implings are counted from the inventory, because loot from a bought jar doesn't count.
+		if (name.isEmpty() || name.equals("null") || name.toLowerCase(Locale.ROOT).endsWith("impling")
+			|| pickpocketTick == client.getTickCount())
 		{
 			return;
 		}
 
+		if (SEVERAL_SIGNS.contains(name))
+		{
+			countOnce(name);
+		}
+
 		long value = 0;
+
+		// This body's loot was just counted when it reached the inventory. Only correct it, since the list is exact.
+		if (name.equalsIgnoreCase(lastBody) && client.getTickCount() - lastBodyTick <= SAME_BODY_TICKS)
+		{
+			lastBody = null;
+			value = -lastBodyValue;
+		}
+		else
+		{
+			bodiesCounted.merge(name, 1, Integer::sum);
+		}
 
 		for (ItemStack item : event.getItems())
 		{
 			value += priceOf(item.getId()) * item.getQuantity();
 		}
 
-		if (value > 0)
+		if (value != 0)
 		{
 			long gp = value;
-			SwingUtilities.invokeLater(() -> recordLoot(name, gp));
+
+			SwingUtilities.invokeLater(() ->
+			{
+				// Only monsters, in case the game sends a list for something else.
+				String entry = canonical(name);
+
+				if (killCounts.containsKey(entry) || masterList.contains(entry) || hidden.contains(entry))
+				{
+					recordLoot(entry, gp);
+				}
+			});
 		}
+	}
+
+	// A boss chest was opened: its loot goes to the boss or bosses it belongs to. Read the same way as RuneLite's Loot
+	// Tracker does, but it doesn't need that plugin to be on.
+	@Subscribe
+	public void onWidgetLoaded(WidgetLoaded event)
+	{
+		if (event.getGroupId() == InterfaceID.BARBASSAULT_WAVECOMPLETE && HitlessKills.queenKilled(client))
+		{
+			countOnce(HitlessKills.QUEEN);
+			return;
+		}
+
+		BossChest chest = BossChest.of(event.getGroupId());
+
+		if (chest == null || (chest == BossChest.THEATRE_OF_BLOOD && !inTheatreChestRoom()))
+		{
+			return;
+		}
+
+		Map<Integer, Integer> items = containerCounts(chest.container);
+		forgetOtherAccountsChests();
+
+		if (items.isEmpty() || seenBefore(chest, items))
+		{
+			return;
+		}
+
+		// The game's own list of your kills when it has one, which also knows the ones from before RuneLite was restarted.
+		List<String> killed = killedAccordingToGame(chest);
+		List<String> owners = chest.owners(killed.isEmpty() ? chestKills : killed);
+		chestKills.removeAll(chest.bosses);
+		shareLoot(owners, valueOf(items));
+	}
+
+	// Doom of Mokhaiotl's loot pile was claimed.
+	@Subscribe
+	public void onScriptPreFired(ScriptPreFired event)
+	{
+		if (event.getScriptId() == ScriptID.DOM_LOOT_CLAIM)
+		{
+			shareLoot(List.of(DOOM), valueOf(containerCounts(net.runelite.api.gameval.InventoryID.DOM_LOOTPILE)));
+		}
+	}
+
+	/** Whom the game says you killed for this chest, for the ones it keeps track of. Client thread. */
+	private List<String> killedAccordingToGame(BossChest chest)
+	{
+		List<String> killed = new ArrayList<>();
+
+		for (int i = 0; i < chest.killed.length; i++)
+		{
+			String boss = chest.bosses.get(i);
+			Integer reset = killsReset.get(boss);
+
+			// Opening the chest resets them, which can be just before its window shows.
+			if (client.getVarbitValue(chest.killed[i]) > 0
+				|| (reset != null && client.getTickCount() - reset <= KILLS_RESET_TICKS && client.getTickCount() >= reset))
+			{
+				killed.add(boss);
+			}
+		}
+
+		return killed;
+	}
+
+	/** Whether this is a chest that already counted, opened again. Remembers it if not. Client thread. */
+	private boolean seenBefore(BossChest chest, Map<Integer, Integer> items)
+	{
+		// These give their loot as they open.
+		if (chest == BossChest.BARROWS || chest == BossChest.MOONS_OF_PERIL)
+		{
+			return false;
+		}
+
+		if (chestCounted)
+		{
+			return true;
+		}
+
+		if (chest.isRaid())
+		{
+			// Opened again after leaving: only what was left in it, and its boss wasn't killed again.
+			boolean leftovers = chest == lastRaidChest && Collections.disjoint(chestKills, chest.bosses)
+				&& items.entrySet().stream().allMatch(item -> item.getValue() <= lastRaidLoot.getOrDefault(item.getKey(), 0));
+
+			if (leftovers)
+			{
+				return true;
+			}
+
+			lastRaidChest = chest;
+			lastRaidLoot.clear();
+			lastRaidLoot.putAll(items);
+		}
+
+		chestCounted = true;
+		return false;
+	}
+
+	/** Kills and chests are only matched within one account. Client thread. */
+	private void forgetOtherAccountsChests()
+	{
+		long account = client.getAccountHash();
+
+		if (account != chestAccount)
+		{
+			chestAccount = account;
+			chestKills.clear();
+			lastRaidChest = null;
+			lastRaidLoot.clear();
+		}
+	}
+
+	private boolean inTheatreChestRoom()
+	{
+		Player me = client.getLocalPlayer();
+		return me != null
+			&& THEATRE_CHEST_REGIONS.contains(WorldPoint.fromLocalInstance(client, me.getLocalLocation()).getRegionID());
+	}
+
+	private long valueOf(Map<Integer, Integer> items)
+	{
+		long value = 0;
+
+		for (Map.Entry<Integer, Integer> item : items.entrySet())
+		{
+			value += priceOf(item.getKey()) * item.getValue();
+		}
+
+		return value;
+	}
+
+	/** Shares a chest's value evenly. The first ones get the odd gp, so it always adds up. */
+	private void shareLoot(List<String> owners, long value)
+	{
+		long each = value / owners.size();
+		long odd = value % owners.size();
+
+		for (String owner : owners)
+		{
+			long gp = odd-- > 0 ? each + 1 : each;
+
+			if (gp > 0)
+			{
+				SwingUtilities.invokeLater(() -> recordLoot(owner, gp));
+			}
+		}
+	}
+
+	/** Whether the game's loot list already covered the body whose loot just reached the inventory. Client thread. */
+	private boolean bodyAlreadyCounted(String name, long gp)
+	{
+		int counted = bodiesCounted.getOrDefault(name, 0);
+
+		if (counted > 0)
+		{
+			bodiesCounted.put(name, counted - 1);
+			return true;
+		}
+
+		lastBody = name;
+		lastBodyTick = client.getTickCount();
+		lastBodyValue = gp;
+		return false;
 	}
 
 	// Remember a Harvest, telegrab, Catch or Loot click, and what the inventory held before anything arrives.
@@ -803,6 +1603,8 @@ public class MonsterLogPlugin extends Plugin
 	{
 		String option = NameUtil.normalize(event.getMenuOption());
 		noteDummyClick(event, option);
+		noteGrowthlingClick(event);
+		hitless.clicked(client, event);
 		Action action = null;
 		String name = "";
 
@@ -940,6 +1742,12 @@ public class MonsterLogPlugin extends Plugin
 	@Subscribe
 	public void onItemContainerChanged(ItemContainerChanged event)
 	{
+		if ((event.getContainerId() == net.runelite.api.gameval.InventoryID.INV
+			|| event.getContainerId() == net.runelite.api.gameval.InventoryID.WORN) && hitless.itemsChanged(client))
+		{
+			countOnce(HitlessKills.VIYELDI);
+		}
+
 		if (pendingAction == null || event.getContainerId() != net.runelite.api.gameval.InventoryID.INV)
 		{
 			return;
@@ -1018,7 +1826,8 @@ public class MonsterLogPlugin extends Plugin
 
 		// A catch is a kill: into a jar, or with bare hands (when the loot comes out at once).
 		boolean kill = action == Action.CATCH;
-		boolean loot = gp > 0 && jarsCaught == 0;
+		boolean counted = action == Action.HARVEST && bodyAlreadyCounted(name, gp);
+		boolean loot = gp > 0 && jarsCaught == 0 && !counted;
 
 		SwingUtilities.invokeLater(() ->
 		{
@@ -1120,12 +1929,18 @@ public class MonsterLogPlugin extends Plugin
 	/** Item id (unnoted) to how many are in the inventory. Client thread only. */
 	private Map<Integer, Integer> inventoryCounts()
 	{
-		Map<Integer, Integer> counts = new java.util.HashMap<>();
-		ItemContainer inventory = client.getItemContainer(net.runelite.api.gameval.InventoryID.INV);
+		return containerCounts(net.runelite.api.gameval.InventoryID.INV);
+	}
 
-		if (inventory != null)
+	/** How many of each item a container holds, such as the inventory or a boss chest. Client thread only. */
+	private Map<Integer, Integer> containerCounts(int containerId)
+	{
+		Map<Integer, Integer> counts = new HashMap<>();
+		ItemContainer container = client.getItemContainer(containerId);
+
+		if (container != null)
 		{
-			for (Item item : inventory.getItems())
+			for (Item item : container.getItems())
 			{
 				if (item.getId() > 0 && item.getQuantity() > 0)
 				{
@@ -1257,9 +2072,10 @@ public class MonsterLogPlugin extends Plugin
 		deaths.clear();
 		unknownDeaths = 0;
 
-		loggedIn = storage.hasAccount();
+		// Only logged in once the log has really been read, so a log that couldn't be read is never saved over.
+		loggedIn = false;
 
-		if (loggedIn)
+		if (storage.hasAccount())
 		{
 			LogData data = normalized(storage.load());
 			killCounts.putAll(data.kills);
@@ -1271,6 +2087,7 @@ public class MonsterLogPlugin extends Plugin
 			deaths.putAll(data.deaths);
 			unknownDeaths = data.unknownDeaths;
 			cardBook.load(data.pointed, data.cards, data.graded, data.freeGrades, data.starterGiven);
+			loggedIn = true;
 		}
 
 		rebuildMaster();
@@ -1296,6 +2113,14 @@ public class MonsterLogPlugin extends Plugin
 	 */
 	private String canonical(String name)
 	{
+		String other = listName(name);
+
+		// It goes on the monster's own entry, even if the log already has one for this form from before.
+		if (!other.equals(name) && !isOnList(name) && isOnList(other))
+		{
+			return canonical(other);
+		}
+
 		if (killCounts.containsKey(name))
 		{
 			return name;
@@ -1334,7 +2159,27 @@ public class MonsterLogPlugin extends Plugin
 			}
 		}
 
-		return name;
+		// "Tekton (enraged)" is still Tekton.
+		return other.equals(name) ? name : canonical(other);
+	}
+
+	private boolean isOnList(String name)
+	{
+		return knownNames.contains(name) || custom.contains(name);
+	}
+
+	/** What the list calls a monster that the game has another name for, like "Count Draynor (hard)". Otherwise the same name. */
+	static String listName(String name)
+	{
+		String other = OTHER_NAMES.get(name);
+
+		if (other != null)
+		{
+			return other;
+		}
+
+		Matcher form = BOSS_FORM.matcher(name);
+		return form.matches() ? listName(form.group(1)) : name;
 	}
 
 	/** Logs something that can be hit but never dies. Only the first hit counts. Swing thread. */
@@ -1361,6 +2206,12 @@ public class MonsterLogPlugin extends Plugin
 			{
 				return;
 			}
+		}
+
+		// Unless you added it to the list yourself.
+		if ((OBJECTS.contains(rawName) || BOSS_PIECES.containsKey(rawName)) && !custom.contains(rawName))
+		{
+			return;
 		}
 
 		String name = canonical(rawName);
@@ -1493,7 +2344,19 @@ public class MonsterLogPlugin extends Plugin
 			return;
 		}
 
-		loot.merge(canonical(rawName), gp, Long::sum);
+		String name = canonical(rawName);
+		long total = loot.getOrDefault(name, 0L) + gp;
+
+		// A correction can come right after the total was cleared by hand, so it never goes below 0.
+		if (total > 0)
+		{
+			loot.put(name, total);
+		}
+		else
+		{
+			loot.remove(name);
+		}
+
 		persist();
 		refreshPanel();
 	}
@@ -2218,7 +3081,7 @@ public class MonsterLogPlugin extends Plugin
 		}
 		else
 		{
-			deaths.merge(canonical(rawName), 1, Integer::sum);
+			deaths.merge(canonical(BOSS_PIECES.getOrDefault(rawName, rawName)), 1, Integer::sum);
 		}
 
 		refreshPanel();

@@ -95,6 +95,8 @@ class MonsterLogTileOverlay extends Overlay
 			return;
 		}
 
+		name = MonsterLogPlugin.listName(name);
+
 		// The game calls these just "Egg", the same as the egg in the Tombs of Amascut. They have their own entry.
 		if (isDagannothEgg(npc.getId()))
 		{
@@ -104,6 +106,10 @@ class MonsterLogTileOverlay extends Overlay
 		else if (MonsterLogPlugin.combatDummy(npc) != null)
 		{
 			name = MonsterLogPlugin.combatDummy(npc);
+		}
+		else if (MonsterLogPlugin.nameById(npc.getId()) != null)
+		{
+			name = MonsterLogPlugin.nameById(npc.getId());
 		}
 
 		nearby.put(npc, name.toLowerCase(Locale.ROOT));

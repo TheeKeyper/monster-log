@@ -66,6 +66,7 @@ public class MonsterListService
 	private static final Pattern HITPOINTS = Pattern.compile("\\|\\s*hitpoints\\d*\\s*=([^|\\n]*)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern INFINITY = Pattern.compile("\u221e|&infin;|&#8734;|\\binfinit(?:y|e)\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern NUMBER = Pattern.compile("\\d+");
+	private static final Pattern ID = Pattern.compile("\\|\\s*id\\d*\\s*=([^|\\n]*)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
 
 	// Wiki etiquette: identify the client making requests.
@@ -379,7 +380,7 @@ public class MonsterListService
 				{
 					String name = nameOfTitle.get(page.getKey());
 
-					if (name != null && hasHitpoints(page.getValue()))
+					if (name != null && hasHitpoints(page.getValue()) && isInGame(page.getValue()))
 					{
 						result.add(name);
 					}
@@ -462,6 +463,32 @@ public class MonsterListService
 		}
 
 		return false;
+	}
+
+	/**
+	 * False if the wiki says this isn't in the normal game. A monster's id is a plain number there, but one that was only in
+	 * a test world or a Leagues world has a word in front of it, like beta15086. A page without an id counts as in the game.
+	 * The same rule as tools/generate_monster_list.py.
+	 */
+	static boolean isInGame(String wikitext)
+	{
+		Matcher ids = ID.matcher(wikitext);
+		boolean elsewhere = false;
+
+		while (ids.find())
+		{
+			for (String id : COMMENT.matcher(ids.group(1)).replaceAll("").split(","))
+			{
+				if (id.trim().matches("\\d+"))
+				{
+					return true;
+				}
+
+				elsewhere |= id.trim().matches("[A-Za-z]+\\d+");
+			}
+		}
+
+		return !elsewhere;
 	}
 
 	/**

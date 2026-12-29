@@ -26,10 +26,10 @@ The script refuses to write a list with fewer than 500 names, so a broken run ca
 
 ## What goes on the list
 
-- Every wiki page with the Monster or NPC infobox that shows hitpoints.
+- Every wiki page with the Monster or NPC infobox that shows hitpoints, except test world and Leagues ones.
 - Plus every name under `include` in `overrides.json`, even without hitpoints.
 - Minus every name under `exclude` in `overrides.json`. The plugin also takes these off the lists of players who already
-  have them, unless they killed one or added it by hand. Use it for monsters that are no longer in the game.
+  have them, unless they killed one or added it by hand. Use it for names that can't be killed in the normal game.
 
 ## What is in the file
 

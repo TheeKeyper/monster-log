@@ -7,7 +7,8 @@ inside the plugin).
 
 What goes on the list:
   * Every page that uses the Monster or NPC infobox AND has a hitpoints value
-    above zero. Monsters and NPCs with no hitpoints are left off (they can't
+    above zero, unless it was only in a test world or a Leagues world.
+    Monsters and NPCs with no hitpoints are left off (they can't
     be killed). Every run looks at them again, so an NPC that gains
     hitpoints later joins the list on its own.
   * Plus every name in overrides.json "include".
@@ -74,6 +75,19 @@ def has_hitpoints(wikitext):
         if match and int(match.group()) > 0:
             return True
     return False
+
+
+_ID = re.compile(r"\|\s*id\d*\s*=([^|\n]*)", re.IGNORECASE)
+
+
+def is_in_game(wikitext):
+    """False if every id has a word in front of its number, like beta15086: the wiki does that for monsters
+    that were only in a test world or a Leagues world. A page without an id counts as in the game."""
+    ids = [i.strip() for value in _ID.findall(wikitext or "")
+           for i in re.sub(r"<!--.*?-->", "", value).split(",")]
+    if any(re.fullmatch(r"\d+", i) for i in ids):
+        return True
+    return not any(re.fullmatch(r"[A-Za-z]+\d+", i) for i in ids)
 
 
 _FACT = re.compile(r"^\s*\|\s*(combat|hitpoints|max ?hit)\d*[ \t]*=(.*)$", re.IGNORECASE | re.MULTILINE)
@@ -146,7 +160,7 @@ def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pau
         name = normalize(strip_disambiguation(title))
         if not name:
             continue
-        (with_hp if has_hitpoints(text) else without_hp).add(name)
+        (with_hp if has_hitpoints(text) and is_in_game(text) else without_hp).add(name)
 
         # A name can have several pages. The plugin's cards use "Name (monster)", then "Name", then any other.
         facts = read_facts(text)

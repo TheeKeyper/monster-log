@@ -416,12 +416,21 @@ final class OverviewWindow extends JDialog
 		caption.setIcon(PixelIcon.COINS);
 		caption.setIconTextGap(6);
 		inner.add(caption, BorderLayout.NORTH);
-		JPanel line = new JPanel(new BorderLayout());
-		line.setOpaque(false);
-		line.add(lootNumber, BorderLayout.WEST);
 		JPanel fromWrap = new JPanel(new BorderLayout());
 		fromWrap.setOpaque(false);
 		fromWrap.add(lootFrom, BorderLayout.SOUTH);
+		JPanel line = new JPanel(new BorderLayout())
+		{
+			@Override
+			public void doLayout()
+			{
+				// A big number in a narrow window needs the whole line. Total kills is right above it anyway.
+				fromWrap.setVisible(lootNumber.getPreferredSize().width + fromWrap.getPreferredSize().width < getWidth());
+				super.doLayout();
+			}
+		};
+		line.setOpaque(false);
+		line.add(lootNumber, BorderLayout.WEST);
 		line.add(fromWrap, BorderLayout.EAST);
 		inner.add(line, BorderLayout.CENTER);
 		JPanel card = card(inner);

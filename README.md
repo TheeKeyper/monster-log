@@ -10,7 +10,7 @@ A collection-log-style checklist of every killable monster and NPC in Old School
 
 * Shows every killable monster/NPC in a side panel: names on the list are red until you kill that monster/NPC, then turn green with a kill count after.
 * Pops up a banner, like the collection log, and plays a sound the first time you kill a new monster.
-* Adds up the Grand Exchange value of the loot each monster drops for you, with a total for your whole log.
+* Adds up the Grand Exchange value of the loot each monster drops for you, including boss chests, with a total for your whole log.
 * Counts how many times you die and works out which monster killed you.
 * Draws a thin colored circle on the ground under monsters/NPCs you haven't green logged yet, so you can spot new ones in game. Green logged monsters show nothing.
 * Shows a tracker above the chat box while you play, with how much of your log is done, your total kills, loot value and deaths. You can turn it off or move it.
@@ -48,7 +48,7 @@ A collection-log-style checklist of every killable monster and NPC in Old School
 
 ## What counts as a kill
 
-A kill only counts if you hit the NPC at least once before it dies, so other players' kills nearby don't turn entries green.
+For most monsters, a kill only counts if you hit it at least once before it dies, so other players' kills nearby don't turn entries green. A few can't be killed with normal hits (Wintertodt, the Penance Queen, etc.). Those count when you or your team beats them.
 
 ## Deaths
 
@@ -63,7 +63,7 @@ If it can't tell, the death counts as Unknown. If a count is wrong, right-click 
 ## The list only changes when you change it
 
 * If a monster is renamed or dropped from the wiki, your copy keeps it until you remove it.
-* The one exception: a plugin update can take off monsters that are no longer in the game or are only in Deadman Mode. Any you have killed or added yourself stay on your list.
+* The one exception: a plugin update can take off names that can't be killed in the normal game. Any you have killed or added yourself stay on your list.
 * Entries you removed stay removed until you manually add them back to the list or kill them in game.
 * Anything you kill that isn't on the list is added automatically.
 
