@@ -36,7 +36,9 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.ListCellRenderer;
@@ -131,11 +133,22 @@ final class MonsterLogWindow extends JDialog
 	{
 		final Row row;
 		final int rank;
+		// The deaths that weren't put on a monster, at the end of Most deaths. It has no picture, check or place.
+		final boolean unknown;
 
 		Box(Row row, int rank)
 		{
 			this.row = row;
 			this.rank = rank;
+			this.unknown = false;
+		}
+
+		/** The Unknown Deaths box. */
+		Box(int unknownDeaths)
+		{
+			this.row = new Row("Unknown Deaths", 0, true, 0, unknownDeaths, 0);
+			this.rank = 0;
+			this.unknown = true;
 		}
 	}
 
@@ -820,6 +833,12 @@ final class MonsterLogWindow extends JDialog
 				}
 			}
 
+			// Always there, even at 0, so it can be edited.
+			if (tab == Tab.DEATHS && "unknown deaths".contains(text))
+			{
+				boxes.add(new Box(Math.max(0, unknownDeaths)));
+			}
+
 			heading.show(tab.label, null, text.isEmpty() ? tab.tip : boxes.size() + " found for \"" + filterField.getText().trim() + "\"");
 			grid.setBoxes(boxes, text.isEmpty() ? "Nothing here yet" : "Nothing found");
 			key = tab + "|" + text;
@@ -1186,7 +1205,16 @@ final class MonsterLogWindow extends JDialog
 
 			int index = boxAt(e.getX(), e.getY());
 
-			if (index >= 0)
+			if (index >= 0 && boxes.get(index).unknown)
+			{
+				JPopupMenu popup = new JPopupMenu();
+				JMenuItem edit = new JMenuItem("Edit unknown death count...");
+				edit.addActionListener(ev -> panel.promptDeathCount(null, MonsterLogWindow.this));
+				popup.add(edit);
+				OsrsStyle.styleMenu(popup);
+				popup.show(this, e.getX(), e.getY());
+			}
+			else if (index >= 0)
 			{
 				panel.showRowMenu(this, e.getX(), e.getY(), boxes.get(index).row.name);
 			}
@@ -1372,7 +1400,7 @@ final class MonsterLogWindow extends JDialog
 
 			valueWidth += placeMetrics.stringWidth(place);
 
-			if (row.logged)
+			if (row.logged && !box.unknown)
 			{
 				// The green check on the right, and the picture just left of it.
 				int checkX = r.x + r.width - CHECK_ROOM + 4;

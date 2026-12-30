@@ -441,14 +441,15 @@ final class CardArt
 	private void lookUp(String name, String key, Runnable onReady)
 	{
 		String[] files = {fileName(name, ""), fileName(name, "_chathead")};
-		Runnable guesses = () -> download(name, key, onReady, files, 0);
+		boolean onlyOwnPage = ONLY_OWN_PAGE.contains(name);
+		Runnable guesses = onlyOwnPage ? () -> gaveUp(key) : () -> download(name, key, onReady, files, 0);
 
 		String titles = name + " (monster)|" + name;
-		String alias = ALIASES.get(name);
+		String alias = pageOf(name);
 
 		if (alias != null)
 		{
-			titles = alias + "|" + titles;
+			titles = onlyOwnPage ? alias : alias + "|" + titles;
 		}
 
 		HttpUrl url = lookupUrl().addQueryParameter("titles", titles).build();
@@ -529,7 +530,7 @@ final class CardArt
 			log.debug("Monster Log: could not read the picture lookup for {}", name, e);
 		}
 
-		if (!haveInfo)
+		if (!haveInfo && !ONLY_OWN_PAGE.contains(name))
 		{
 			// No monster page by that exact name (for example "Servant" is a list of several
 			// pages), so search for pages that start with the name and use the first monster one.
@@ -572,9 +573,25 @@ final class CardArt
 		"(?m)^\\s*\\|\\s*(combat|hitpoints|max ?hit|examine)(\\d*)\\s*=\\s*(.*)$", java.util.regex.Pattern.CASE_INSENSITIVE);
 	private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("\\d[\\d,]*");
 
-	/** The card facts from the monster's page (the "(monster)" page if there is one). Takes the highest number of each kind. */
 	/** Names whose wiki page is not simply "Name" or "Name (monster)". */
-	private static final Map<String, String> ALIASES = Map.of("Servant", "Servant (Burthorpe)");
+	static final Map<String, String> ALIASES = Map.of(
+		"Arzinian Avatar", "Arzinian Avatar of Strength",
+		"Corsair Traitor (hard)", "Corsair Traitor",
+		"Dave", "Dave (Pete Kayer's Challenges)",
+		"Joe", "Joe (Pete Kayer's Challenges)",
+		"Larry", "Larry (Pete Kayer's Challenges)",
+		"Servant", "Servant (Burthorpe)");
+	// The wiki has someone else under these names, so only their own page will do. If it isn't there yet, the card is plain.
+	private static final Set<String> ONLY_OWN_PAGE = Set.of("Arzinian Avatar", "Dave", "Joe", "Larry");
+	private static final String HARD = " (hard)";
+
+	/** The wiki page of a monster that isn't simply on "Name" or "Name (monster)", or null. */
+	static String pageOf(String name)
+	{
+		// "Count Draynor (hard)" is on the page of the Nightmare Zone's Count Draynor.
+		return name.endsWith(HARD) && !ALIASES.containsKey(name)
+			? name.substring(0, name.length() - HARD.length()) + " (Nightmare Zone)" : ALIASES.get(name);
+	}
 
 	private static HttpUrl.Builder lookupUrl()
 	{

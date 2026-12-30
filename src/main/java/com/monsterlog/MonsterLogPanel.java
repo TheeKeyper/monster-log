@@ -1420,8 +1420,8 @@ class MonsterLogPanel extends PluginPanel
 	 */
 	void promptDeathCount(String name, Component parent)
 	{
-		String input = OsrsStyle.input(parent, "Edit death count",
-			name == null ? "Deaths not put on a monster (Unknown):" : "Times " + name + " has killed you:",
+		String title = name == null ? "Edit unknown death count" : "Edit death count";
+		String input = OsrsStyle.input(parent, title, name == null ? "Unknown deaths:" : "Times " + name + " has killed you:",
 			String.valueOf(plugin.deathCount(name)));
 
 		if (input == null)
@@ -1442,7 +1442,7 @@ class MonsterLogPanel extends PluginPanel
 		}
 		catch (NumberFormatException ex)
 		{
-			OsrsStyle.warn(parent, "Edit death count", "Enter a whole number, 0 or more.");
+			OsrsStyle.warn(parent, title, "Enter a whole number, 0 or more.");
 		}
 	}
 
@@ -1935,7 +1935,7 @@ class MonsterLogPanel extends PluginPanel
 		}
 		else
 		{
-			url = base + URLEncoder.encode(menuTarget.replace(' ', '_'), StandardCharsets.UTF_8);
+			url = base + URLEncoder.encode(CardArt.ALIASES.getOrDefault(menuTarget, menuTarget).replace(' ', '_'), StandardCharsets.UTF_8);
 		}
 
 		LinkBrowser.browse(url);

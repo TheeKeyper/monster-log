@@ -109,6 +109,15 @@ def read_facts(wikitext):
     return [best["combat"], best["hitpoints"], best["maxhit"]]
 
 
+# Names in overrides.json "include" whose numbers are on another page. The plugin's cards use the same pages (CardArt.java).
+CARD_PAGES = {"Arzinian Avatar": "Arzinian Avatar of Strength", "Corsair Traitor (hard)": "Corsair Traitor"}
+
+
+def card_page(name):
+    """The wiki page with the numbers of a name that has no page of its own, like "Count Draynor (hard)"."""
+    return CARD_PAGES.get(name) or re.sub(r" \(hard\)$", " (Nightmare Zone)", name)
+
+
 def load_overrides(path):
     if not path or not os.path.exists(path):
         return set(), set()
@@ -155,6 +164,7 @@ def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pau
     """Returns (names, excluded, facts): two sorted lists that don't overlap, and read_facts for each name."""
     with_hp, without_hp = set(), set()
     found = {}  # name -> (how good the page is, facts); the lowest number wins
+    pages = {}  # page title -> facts
 
     for title, text in fetch_pages(user_agent, get, pause):
         name = normalize(strip_disambiguation(title))
@@ -164,6 +174,7 @@ def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pau
 
         # A name can have several pages. The plugin's cards use "Name (monster)", then "Name", then any other.
         facts = read_facts(text)
+        pages[normalize(title)] = facts
         rank = 0 if title.lower().endswith("(monster)") else 1 if title == strip_disambiguation(title) else 2
         if facts and any(facts) and (name not in found or rank < found[name][0]):
             found[name] = (rank, facts)
@@ -176,7 +187,8 @@ def build(user_agent, include=frozenset(), exclude=frozenset(), get=api_get, pau
 
     key = str.casefold
     names = sorted(names, key=key)
-    return names, sorted(excluded, key=key), [found[n][1] if n in found else [0, 0, 0] for n in names]
+    facts = [(found[n][1] if n in found and n not in CARD_PAGES else pages.get(card_page(n))) or [0, 0, 0] for n in names]
+    return names, sorted(excluded, key=key), facts
 
 
 def to_json(names, excluded, facts, retired=()):

@@ -58,7 +58,7 @@ Every time you die, the Monster Log counts it against the monster that killed yo
 2. A monster attacking you when you died: the one you were fighting, if it was fighting back, or else the nearest one attacking you (never your pet).
 3. If poison, venom, burn, bleed or disease killed you, the last monster that hit you, if that was in the last 2 minutes.
 
-If it can't tell, the death counts as Unknown. If a count is wrong, right-click the monster and pick **Edit death count...**. To change the Unknown count, open the Overview, pick **Sort: Most deaths**, then right-click **Unknown** at the bottom and pick **Edit death count...** there.
+If it can't tell, the death counts as Unknown. If a count is wrong, right-click the monster and pick **Edit death count...**. To change the Unknown count, open the **Most deaths** tab in Death's Monster Log, right-click **Unknown Deaths** at the end and pick **Edit unknown death count...**.
 
 ## The list only changes when you change it
 

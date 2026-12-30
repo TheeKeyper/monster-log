@@ -1,9 +1,12 @@
 package com.monsterlog;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BinaryOperator;
 
 /** One OSRS account's log: what it has killed, removed, and added by hand. Also the export file format. */
 class LogData
@@ -52,4 +55,55 @@ class LogData
 
 	// monsters the player added by hand
 	Set<String> custom = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
+	private static final String AVATAR = "Arzinian Avatar";
+	private static final List<String> OLD_AVATARS = List.of(AVATAR + " of Magic", AVATAR + " of Ranging", AVATAR + " of Strength");
+
+	/** The three Arzinian Avatars used to have an entry each. Moves what an older log has for them to the one they share. */
+	void joinAvatars()
+	{
+		join(kills, Integer::sum, Math::max);
+		join(loot, Long::sum, Math::max);
+		join(deaths, Integer::sum, Math::max);
+		join(doneAt, Math::min, Math::min);
+		join(graded, (a, b) -> a, (a, b) -> a);
+
+		for (Set<String> names : Arrays.asList(pointed, cards, freeGrades, custom))
+		{
+			if (names != null && names.removeAll(OLD_AVATARS))
+			{
+				names.add(AVATAR);
+			}
+		}
+
+		// Only stays removed if you had removed all three.
+		boolean removed = hidden.containsAll(OLD_AVATARS) && !kills.containsKey(AVATAR);
+		hidden.removeAll(OLD_AVATARS);
+
+		if (removed)
+		{
+			hidden.add(AVATAR);
+		}
+	}
+
+	/** Puts the old avatars' values together, and then with the new one's if it already has one. */
+	private static <T> void join(Map<String, T> map, BinaryOperator<T> together, BinaryOperator<T> withNew)
+	{
+		T joined = null;
+
+		for (String old : OLD_AVATARS)
+		{
+			T value = map.remove(old);
+
+			if (value != null)
+			{
+				joined = joined == null ? value : together.apply(joined, value);
+			}
+		}
+
+		if (joined != null)
+		{
+			map.merge(AVATAR, joined, withNew);
+		}
+	}
 }

@@ -58,6 +58,7 @@ import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.AnimationID;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
@@ -236,28 +237,39 @@ public class MonsterLogPlugin extends Plugin
 	private static final int SAME_BODY_TICKS = 5;
 	// Bryophyta and Obor also have a chest, which the game lists as "Bryophyta (Chest)".
 	private static final String CHEST_SUFFIX = " (chest)";
-	// Names the game gives a monster for part of a fight, or in the Nightmare Zone's hard mode ("Count Draynor (hard)").
-	// Great Olm's claws keep their own names (see BOSS_PIECES).
-	private static final Pattern BOSS_FORM = Pattern.compile("(.+) \\((?!(?:left|right) claw\\))[^()]+\\)",
-		Pattern.CASE_INSENSITIVE);
-	// Monsters that the game calls something else while you fight them, or in its messages.
+	// Every name in the game has its own entry, like "Count Draynor (hard)". These don't, because they're another part of
+	// the same fight, or because it's just the game's name for something the wiki calls another.
 	private static final Map<String, String> OTHER_NAMES = Map.of(
 		"Augur Metzli", "Metzli, Teokan of Ranul",
 		"Cuthbert, Lord of Dread", "Cuthbert",
+		"Doom of Mokhaiotl (Burrowed)", "Doom of Mokhaiotl",
+		"Doom of Mokhaiotl (Shielded)", "Doom of Mokhaiotl",
 		"Hopeless beast", "Hopeless creature",
 		"Mutant tarn", "Tarn",
 		"Weakened Delrith", "Delrith",
 		"Whisperer", "The Whisperer");
-	// Things you can break that aren't monsters, like Zebak's jugs. They don't go in the log.
-	private static final Set<String> OBJECTS = Set.of("Barricade", "Boulder", "Core", "Cracked ice", "Crystal Whirlwind",
-		"Earth spell", "Energy Siphon", "Energy ball", "Fire spell", "Frozen weapons", "Jug", "Mud", "Soul chains",
-		"Strange Device", "Target", "Unstable ice", "Volatile earth", "Water spell", "Web", "Wind spell");
-	// Pieces of a boss that break on their own, and the boss they belong to. Only the whole boss is a kill.
+	// Other forms of a monster don't either: "Tekton (enraged)", "Witch's experiment (second form) (hard)", a moon while it's
+	// hidden ("Enraged Blood Moon"), and "Arzinian Avatar of Magic", since you only ever meet one of the three avatars.
+	private static final Pattern OTHER_FORM = Pattern.compile("^Enraged (?=\\w+ Moon$)|(?<=^Arzinian Avatar) of \\w+$"
+		+ "| \\((?:enraged|\\w+ form)\\)(?=$| \\(hard\\)$)");
+	// Things you can break that aren't monsters, like Zebak's jugs or Skotizo's altars. They don't go in the log.
+	private static final Set<String> OBJECTS = Set.of("Abyssal portal", "Awakened Altar", "Barricade", "Boulder", "Core",
+		"Cracked ice", "Crystal Whirlwind", "Earth spell", "Energy Siphon", "Energy ball", "Fire spell", "Flower",
+		"Frozen weapons", "Glowing crystal", "Healing totem", "Inert Guardian", "Jug", "Mud", "Obelisk", "Portal",
+		"Respiratory system", "Shadow Rift", "Soul chains", "Strange Device", "Target", "Totem", "Unstable ice",
+		"Volatile earth", "Water spell", "Web", "Wind spell");
+	// Pieces of a boss, or things it summons that aren't monsters, and the boss they belong to. Only the whole boss is a kill.
 	private static final Map<String, String> BOSS_PIECES = Map.of(
+		"Enormous Tentacle", "Kraken",
 		"Great Olm (Left claw)", "Great Olm",
 		"Great Olm (Right claw)", "Great Olm",
 		"Hueycoatl body", "The Hueycoatl",
-		"Hueycoatl tail", "The Hueycoatl");
+		"Hueycoatl tail", "The Hueycoatl",
+		"Tentacle", "Head",
+		"Void Augmenter", "Ocellus",
+		"Void Rift", "Ocellus",
+		"Void Siphon", "Ocellus",
+		"Void Vine", "Ocellus");
 	private final Map<String, Integer> bodiesCounted = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 	private String lastBody;
 	private int lastBodyTick;
@@ -281,6 +293,9 @@ public class MonsterLogPlugin extends Plugin
 	private static final Set<String> SEVERAL_SIGNS = Set.of("The Whisperer", "Demonic Brutus", HitlessKills.QUEEN,
 		HitlessKills.VIYELDI);
 	private static final int SAME_KILL_TICKS = 50;
+
+	// How far Secrets of the North is once Evelot is beaten.
+	private static final int EVELOT_BEATEN = 28;
 	private final Map<String, Integer> lastCounted = new HashMap<>();
 
 	// Boss chests (see BossChest). Client thread only: the chest bosses killed since their last chest, oldest first, for the
@@ -876,6 +891,14 @@ public class MonsterLogPlugin extends Plugin
 			return;
 		}
 
+		String beaten = beatenInQuest(event.getVarbitId(), event.getValue());
+
+		if (beaten != null)
+		{
+			saidDead(beaten);
+			return;
+		}
+
 		String boss = BossChest.killedBoss(event.getVarbitId());
 
 		if (boss == null)
@@ -889,12 +912,34 @@ public class MonsterLogPlugin extends Plugin
 		}
 		else if (BossChest.MOONS_OF_PERIL.bosses.contains(boss))
 		{
-			for (NPC npc : new ArrayList<>(damagedByMe))
+			saidDead(boss);
+		}
+	}
+
+	/** Quest bosses that give up and talk to you, in case their health bar never runs out. Null for anything else. */
+	private static String beatenInQuest(int varbit, int value)
+	{
+		switch (varbit)
+		{
+			case VarbitID.MM2_TROLL_DEFEATED:
+				return value == 1 ? "Kob" : null;
+			case VarbitID.MM2_OGRE_DEFEATED:
+				return value == 1 ? "Keef" : null;
+			case VarbitID.SOTN:
+				return value == EVELOT_BEATEN ? "Evelot" : null;
+			default:
+				return null;
+		}
+	}
+
+	/** The game says a boss is dead or beaten: counts it if you hit it. Client thread. */
+	private void saidDead(String boss)
+	{
+		for (NPC npc : new ArrayList<>(damagedByMe))
+		{
+			if (boss.equals(nameOf(npc)))
 			{
-				if (boss.equals(nameOf(npc)))
-				{
-					specialMonsterDied(npc);
-				}
+				specialMonsterDied(npc);
 			}
 		}
 	}
@@ -969,7 +1014,7 @@ public class MonsterLogPlugin extends Plugin
 		}
 
 		String name = NameUtil.normalize(npc.getName());
-		return isName(name) ? name : hitNames.getOrDefault(npc, "");
+		return listName(isName(name) ? name : hitNames.getOrDefault(npc, ""));
 	}
 
 	/** What the list calls a monster that can only be told apart by its id. Null for any other. */
@@ -1027,21 +1072,26 @@ public class MonsterLogPlugin extends Plugin
 			case NpcID.FD_DAMIS_NORMAL:
 			case NpcID.SOULBANE_HOPE_MONST3:
 			case NpcID.SOULBANE_HOPE_MONST2:
+			case NpcID.LOTR_TRAN_RAZORLOR_MUTANT:
 			case NpcID.VIKING_ENEMY1:
 			case NpcID.VIKING_ENEMY2:
-			case NpcID.LOTR_TRAN_RAZORLOR_MUTANT:
 			case NpcID.MYQ5_VANSTROM_COMBAT:
 			case NpcID.MYQ5_VANSTROM_COMBAT_NOOP:
 			// Dessous can't die if his pot wasn't prepared the right way.
 			case NpcID.BLOODDIAMOND_VAMPIREWARRIOR_UNKILLABLE:
-			// Counted when the game says they're dead (see SEVERAL_SIGNS).
-			case NpcID.WHISPERER:
-			case NpcID.WHISPERER_MELEE:
-			case NpcID.COWBOSS_HARDMODE:
+			// Sigmund gets away in Death to the Dorgeshuun. Only beating him in Another Slice of H.A.M. counts.
+			case NpcID.DTTD_SIGMUND_MELEE:
+			case NpcID.DTTD_SIGMUND_RANGED:
+			case NpcID.DTTD_SIGMUND_MAGIC:
+			case NpcID.DTTD_SIGMUND_RANGED_VS_ZANIK:
 			// The Witch's experiment dies in its fourth form.
 			case NpcID.SHAPESHIFTERGLOB:
 			case NpcID.SHAPESHIFTERSPIDER:
 			case NpcID.SHAPESHIFTERBEAR:
+			// Counted when the game says they're dead (see SEVERAL_SIGNS).
+			case NpcID.WHISPERER:
+			case NpcID.WHISPERER_MELEE:
+			case NpcID.COWBOSS_HARDMODE:
 			// The same fights in the Nightmare Zone.
 			case NpcID.NZONE_ZQ_MAINZOMBIE1_NORMAL:
 			case NpcID.NZONE_ZQ_MAINZOMBIE2_NORMAL:
@@ -1321,7 +1371,7 @@ public class MonsterLogPlugin extends Plugin
 	{
 		boolean amoxliatl = npc.getId() == NpcID.AMOXLIATL || npc.getId() == NpcID.AMOXLIATL_QUEST;
 
-		if ((!amoxliatl && !isSmallFinishOff(npc.getId())) || !damagedByMe.contains(npc) || !isNearby(npc))
+		if ((!amoxliatl && !isSmallFinishOff(npc.getId()) && !isSigmund(npc.getId())) || !damagedByMe.contains(npc) || !isNearby(npc))
 		{
 			return false;
 		}
@@ -1335,7 +1385,23 @@ public class MonsterLogPlugin extends Plugin
 			return false;
 		}
 
-		return amoxliatl ? health == 0 : health * 10 <= full * 4;
+		return amoxliatl ? health == 0 : health * 10 <= full * (isSigmund(npc.getId()) ? 1 : 4);
+	}
+
+	/** Sigmund in Another Slice of H.A.M.: beaten, he teleports away, maybe with a little health left. */
+	private static boolean isSigmund(int npcId)
+	{
+		switch (npcId)
+		{
+			case NpcID.SLICE_SIGMUND_SHOWDOWN:
+			case NpcID.SLICE_SIGMUND_MELEE:
+			case NpcID.SLICE_SIGMUND_RANGED:
+			case NpcID.SLICE_SIGMUND_MAGIC:
+			case NpcID.SLICE_SIGMUND_NOPRAYER:
+				return true;
+			default:
+				return false;
+		}
 	}
 
 	/** Whether a monster is right by you, so it didn't disappear because you left. */
@@ -2115,7 +2181,7 @@ public class MonsterLogPlugin extends Plugin
 	{
 		String other = listName(name);
 
-		// It goes on the monster's own entry, even if the log already has one for this form from before.
+		// It goes on the monster's own entry, even if the log already has one for this name from before.
 		if (!other.equals(name) && !isOnList(name) && isOnList(other))
 		{
 			return canonical(other);
@@ -2159,7 +2225,7 @@ public class MonsterLogPlugin extends Plugin
 			}
 		}
 
-		// "Tekton (enraged)" is still Tekton.
+		// Not on the list, under this name or its other one.
 		return other.equals(name) ? name : canonical(other);
 	}
 
@@ -2168,18 +2234,10 @@ public class MonsterLogPlugin extends Plugin
 		return knownNames.contains(name) || custom.contains(name);
 	}
 
-	/** What the list calls a monster that the game has another name for, like "Count Draynor (hard)". Otherwise the same name. */
+	/** What the list calls a monster that the game has another name for, like "Tekton (enraged)". Otherwise the same name. */
 	static String listName(String name)
 	{
-		String other = OTHER_NAMES.get(name);
-
-		if (other != null)
-		{
-			return other;
-		}
-
-		Matcher form = BOSS_FORM.matcher(name);
-		return form.matches() ? listName(form.group(1)) : name;
+		return OTHER_FORM.matcher(OTHER_NAMES.getOrDefault(name, name)).replaceFirst("");
 	}
 
 	/** Logs something that can be hit but never dies. Only the first hit counts. Swing thread. */
@@ -2814,6 +2872,7 @@ public class MonsterLogPlugin extends Plugin
 			}
 		}
 
+		out.joinAvatars();
 		return out;
 	}
 

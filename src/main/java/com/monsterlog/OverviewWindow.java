@@ -742,7 +742,7 @@ final class OverviewWindow extends JDialog
 				}
 
 				JPopupMenu popup = new JPopupMenu();
-				JMenuItem edit = new JMenuItem("Edit death count...");
+				JMenuItem edit = new JMenuItem(name == null ? "Edit unknown death count..." : "Edit death count...");
 				edit.addActionListener(ev -> editDeaths.accept(name, OverviewWindow.this));
 				popup.add(edit);
 				OsrsStyle.styleMenu(popup);
@@ -820,7 +820,7 @@ final class OverviewWindow extends JDialog
 			g.setFont(nameFont);
 			FontMetrics nameMetrics = g.getFontMetrics();
 			g.setColor(logged ? OsrsStyle.WHITE : OsrsStyle.TEXT_OFF);
-			List<String> nameLines = MonsterLogWindow.wrapName(name == null ? "Unknown" : name, nameMetrics,
+			List<String> nameLines = MonsterLogWindow.wrapName(name == null ? "Unknown Deaths" : name, nameMetrics,
 				Math.max(40, textRight - textX));
 
 			for (int i = 0; i < nameLines.size(); i++)
